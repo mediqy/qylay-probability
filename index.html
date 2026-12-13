@@ -92,6 +92,7 @@
         <div class="stats-grid compact"><div class="stat-card"><span>FT tepat</span><strong id="ftExact">0</strong></div><div class="stat-card"><span>HT tepat</span><strong id="htExact">0</strong></div><div class="stat-card"><span>Rata-rata selisih gol FT</span><strong id="avgError">—</strong></div></div>
         <div class="stats-grid compact"><div class="stat-card"><span>Log Loss 1X2</span><strong id="metricLogLoss">—</strong></div><div class="stat-card"><span>Brier Score 1X2</span><strong id="metricBrier">—</strong></div><div class="stat-card"><span>MAE gol FT</span><strong id="metricMae">—</strong></div><div class="stat-card"><span>Top-5 Hit Rate</span><strong id="metricTop5">—</strong></div></div>
         <p class="small text-secondary">Metrik dihitung dari prediksi yang tersimpan sebelum hasil pertandingan divalidasi. Top-5 hanya dihitung untuk prediksi yang memiliki arsip lima skor kandidat.</p>
+        <p id="probabilityMetricNote" class="small text-secondary">Metrik probabilitas hanya memakai sampel dengan tiga probabilitas 1X2 yang valid.</p>
         <div class="panel table-panel"><div class="table-responsive"><table class="table"><thead><tr><th>Tanggal</th><th>Pertandingan</th><th>Prediksi HT</th><th>Aktual HT</th><th>Prediksi FT</th><th>Aktual FT</th><th>Evaluasi</th></tr></thead><tbody id="resultRows"></tbody></table></div></div>
       </section>
 
