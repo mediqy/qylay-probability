@@ -268,7 +268,73 @@ function renderReports(){
  $("reportRows").innerHTML=list.length?list.map(r=>`<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${[r.oddHome,r.oddDraw,r.oddAway].map(v=>Number.isFinite(Number(v))?Number(v).toFixed(2):"—").join(" / ")}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td><b>${score(r.predFtHome,r.predFtAway)}</b></td><td>${r.status==="validated"?score(r.actualFtHome,r.actualFtAway):"—"}</td><td>${statusBadge(r)}</td><td><button class="btn btn-sm btn-outline-primary report-detail-toggle" type="button" data-report-toggle="${esc(r.id)}" aria-expanded="false"><i class="bi bi-chevron-down"></i> Lihat detail</button></td></tr><tr class="report-detail-row d-none" data-detail-for="${esc(r.id)}"><td colspan="8">${reportDetail(r)}</td></tr>`).join(""):`<tr><td colspan="8" class="empty-state">Tidak ada data yang cocok.</td></tr>`;
 }
 function renderValidation(){const q=($("validationSearch")?.value||"").toLowerCase(),list=[...records].filter(r=>r.status!=="validated"&&(`${r.homeTeam} ${r.awayTeam}`).toLowerCase().includes(q)).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));$("validationList").innerHTML=list.length?list.map(r=>`<div class="validation-item"><div><b>${matchName(r)}</b><small>${fmtDate(r.matchDate)} · Prediksi HT ${score(r.predHtHome,r.predHtAway)} · FT ${score(r.predFtHome,r.predFtAway)}</small><small>Odds: ${r.oddHome} / ${r.oddDraw} / ${r.oddAway}</small></div><button class="btn btn-primary btn-sm" onclick="openValidation('${r.id}')"><i class="bi bi-check2"></i> Validasi skor</button></div>`).join(""):`<div class="empty-state">Tidak ada prediksi yang menunggu validasi.</div>`;}
-function renderResults(){const list=evaluationRecords().sort((a,b)=>String(b.validatedAt).localeCompare(String(a.validatedAt)));let ht=0,htN=0,ft=0,error=0;list.forEach(r=>{if(validScorePair(r.predHtHome,r.predHtAway)&&validScorePair(r.actualHtHome,r.actualHtAway)){htN++;if(+r.predHtHome===+r.actualHtHome&&+r.predHtAway===+r.actualHtAway)ht++;}if(+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway)ft++;error+=Math.abs(+r.predFtHome-+r.actualFtHome)+Math.abs(+r.predFtAway-+r.actualFtAway);});$("htExact").textContent=htN?ht:"—";$("ftExact").textContent=ft;$("avgError").textContent=list.length?(error/list.length).toFixed(2):"—";let logLoss=0,brier=0,mae=0,top5=0,top5n=0;list.forEach(r=>{const p=[+r.pHome,+r.pDraw,+r.pAway].map(v=>Math.max(1e-6,Math.min(1-1e-6,v))),y=outcomeIndex(r);logLoss-=Math.log(p[y]);brier+=p.reduce((sum,v,i)=>sum+Math.pow(v-(i===y?1:0),2),0);mae+=(Math.abs(+r.predFtHome-+r.actualFtHome)+Math.abs(+r.predFtAway-+r.actualFtAway))/2;try{const top=JSON.parse(r.top5Ft||"[]");if(top.length){top5n++;if(top.some(x=>+x.home===+r.actualFtHome&&+x.away===+r.actualFtAway))top5++;}}catch(e){}});$("metricLogLoss").textContent=list.length?(logLoss/list.length).toFixed(3):"—";$("metricBrier").textContent=list.length?(brier/list.length).toFixed(3):"—";$("metricMae").textContent=list.length?(mae/list.length).toFixed(2):"—";$("metricTop5").textContent=top5n?(top5/top5n*100).toFixed(1)+"%":"—";$("resultRows").innerHTML=list.length?list.map(r=>`<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td>${score(r.actualHtHome,r.actualHtAway)}</td><td>${score(r.predFtHome,r.predFtAway)}</td><td><b>${score(r.actualFtHome,r.actualFtAway)}</b></td><td>${+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway?'<span class="text-success">FT tepat</span>':'<span class="text-secondary">Belum tepat</span>'}</td></tr>`).join(""):`<tr><td colspan="7" class="empty-state">Belum ada hasil tervalidasi.</td></tr>`;}
+function metricProbabilityVector(record){
+  // Prefer the immutable prediction snapshot; fall back to legacy columns for older records.
+  const snapshot = snapshotFor(record);
+  const raw = snapshot?.oneXtwo
+    ? [snapshot.oneXtwo.home, snapshot.oneXtwo.draw, snapshot.oneXtwo.away]
+    : [record.pHome, record.pDraw, record.pAway];
+  if (!Array.isArray(raw) || raw.length !== 3) return null;
+  let values = raw.map(value => {
+    if (value === null || value === undefined || String(value).trim() === "") return NaN;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : NaN;
+  });
+  if (values.some(value => !Number.isFinite(value) || value < 0)) return null;
+  // Accept legacy percentage storage only when the whole vector is clearly on a 0–100 scale.
+  const total = values.reduce((sum, value) => sum + value, 0);
+  if (!Number.isFinite(total) || total <= 0) return null;
+  if (total > 1.000001 && total <= 100.000001) values = values.map(value => value / 100);
+  const normalizedTotal = values.reduce((sum, value) => sum + value, 0);
+  if (!Number.isFinite(normalizedTotal) || normalizedTotal <= 0) return null;
+  values = values.map(value => value / normalizedTotal);
+  if (values.some(value => !Number.isFinite(value) || value < 0 || value > 1)) return null;
+  return values;
+}
+function renderResults(){
+  const list=evaluationRecords().sort((a,b)=>String(b.validatedAt).localeCompare(String(a.validatedAt)));
+  let ht=0,htN=0,ft=0,error=0,mae=0,top5=0,top5n=0;
+  let logLoss=0,brier=0,probabilityN=0;
+  list.forEach(r=>{
+    if(validScorePair(r.predHtHome,r.predHtAway)&&validScorePair(r.actualHtHome,r.actualHtAway)){
+      htN++;
+      if(+r.predHtHome===+r.actualHtHome&&+r.predHtAway===+r.actualHtAway)ht++;
+    }
+    if(+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway)ft++;
+    const goalError=Math.abs(Number(r.predFtHome)-Number(r.actualFtHome))+Math.abs(Number(r.predFtAway)-Number(r.actualFtAway));
+    if(Number.isFinite(goalError)){error+=goalError;mae+=goalError/2;}
+    const probabilities=metricProbabilityVector(r);
+    const actual=outcomeIndex(r);
+    if(probabilities && Number.isInteger(actual) && actual>=0 && actual<=2){
+      // Epsilon is used only for log(0); the displayed probability vector remains unchanged.
+      const epsilon=1e-15;
+      logLoss-=Math.log(Math.max(epsilon,probabilities[actual]));
+      brier+=probabilities.reduce((sum,value,index)=>sum+Math.pow(value-(index===actual?1:0),2),0);
+      probabilityN++;
+    }
+    try{
+      const snapshot=snapshotFor(r);
+      const top= snapshot?.ft?.top5 || parseJsonField(r.top5Ft,[]);
+      if(Array.isArray(top)&&top.length){
+        top5n++;
+        if(top.some(x=>Number(x.home)===Number(r.actualFtHome)&&Number(x.away)===Number(r.actualFtAway)))top5++;
+      }
+    }catch(e){}
+  });
+  $("htExact").textContent=htN?ht:"—";
+  $("ftExact").textContent=list.length?ft:"—";
+  $("avgError").textContent=list.length?(error/list.length).toFixed(2):"—";
+  $("metricLogLoss").textContent=probabilityN?(logLoss/probabilityN).toFixed(4):"—";
+  $("metricBrier").textContent=probabilityN?(brier/probabilityN).toFixed(4):"—";
+  $("metricMae").textContent=list.length?(mae/list.length).toFixed(2):"—";
+  $("metricTop5").textContent=top5n?(top5/top5n*100).toFixed(1)+"%":"—";
+  const metricNote=document.getElementById("probabilityMetricNote");
+  if(metricNote){
+    const excluded=list.length-probabilityN;
+    metricNote.textContent=`Evaluasi probabilitas: ${probabilityN} sampel valid dari ${list.length} hasil tervalidasi; ${excluded} sampel dikecualikan karena probabilitas tidak lengkap/tidak valid. Brier Score adalah multiclass sum of squared errors (rentang teoritis 0–2); lebih kecil lebih baik.`;
+  }
+  $("resultRows").innerHTML=list.length?list.map(r=>`<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td>${score(r.actualHtHome,r.actualHtAway)}</td><td>${score(r.predFtHome,r.predFtAway)}</td><td><b>${score(r.actualFtHome,r.actualFtAway)}</b></td><td>${+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway?'<span class="text-success">FT tepat</span>':'<span class="text-secondary">Belum tepat</span>'}</td></tr>`).join(""):`<tr><td colspan="7" class="empty-state">Belum ada hasil tervalidasi.</td></tr>`;
+}
 function renderDataset(){const q=($("datasetSearch")?.value||"").toLowerCase(),list=[...records].sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).filter(r=>`${r.id} ${r.homeTeam} ${r.awayTeam} ${r.matchDate}`.toLowerCase().includes(q));$("datasetCount").textContent=`${list.length} data`;$("datasetRows").innerHTML=list.length?list.map(r=>`<tr><td>${esc(r.id)}</td><td>${fmtDate(r.createdAt)}</td><td>${matchName(r)}</td><td>${r.oddHome}/${r.oddDraw}/${r.oddAway}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td>${score(r.predFtHome,r.predFtAway)}</td><td>${r.status==="validated"?score(r.actualHtHome,r.actualHtAway):"—"}</td><td>${r.status==="validated"?score(r.actualFtHome,r.actualFtAway):"—"}</td><td>${statusBadge(r)}</td><td><button class="action-btn" title="Edit hasil" onclick="editRecord('${r.id}')"><i class="bi bi-pencil"></i></button> <button class="action-btn danger" title="Hapus" onclick="deleteRecord('${r.id}')"><i class="bi bi-trash"></i></button></td></tr>`).join(""):`<tr><td colspan="10" class="empty-state">Dataset kosong.</td></tr>`;}
 function renderOddsReview(){
  const out=$("oddsReviewOutput");if(!out)return;
