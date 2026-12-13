@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Q-lay Probability</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="appView" class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand"><span class="brand-icon"><i class="bi bi-graph-up-arrow"></i></span><span>Q-lay <b>Probability</b></span></div>
+      <div class="side-label">WORKSPACE</div>
+      <nav id="sideNav">
+        <button class="nav-link active" data-page="home"><i class="bi bi-house"></i> Home Prediksi</button>
+        <button class="nav-link" data-page="reports"><i class="bi bi-file-earmark-bar-graph"></i> Laporan Prediksi</button>
+        <button class="nav-link" data-page="validation"><i class="bi bi-check2-square"></i> Validasi Prediksi</button>
+        <button class="nav-link" data-page="results"><i class="bi bi-trophy"></i> Hasil Akhir Prediksi</button>
+        <button class="nav-link" data-page="dataset"><i class="bi bi-database"></i> All Dataset Prediksi</button>
+        <button class="nav-link" data-page="odds-review"><i class="bi bi-search-heart"></i> Odds Review</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="model-status"><span class="status-dot"></span><div><b>Learning engine</b><small id="modelStatus">Menunggu koneksi</small></div></div>
+
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <button class="mobile-menu" id="mobileMenu"><i class="bi bi-list"></i></button>
+        <div><div class="eyebrow">FOOTBALL DATA INTELLIGENCE</div><h2 id="pageTitle">Home Prediksi</h2></div>
+        <div class="top-actions"><span class="live-date" id="todayDate"></span><span class="admin-chip"><i class="bi bi-person-circle"></i> Qy</span></div>
+      </header>
+
+      <section class="page active" id="page-home">
+        <div class="welcome-row"><div><h3>Prediksi berbasis odds</h3><p>Masukkan odds 1X2. Sistem memproyeksikan skor HT dan FT dari pola data yang sudah tervalidasi.</p></div><span class="timezone"><i class="bi bi-clock"></i> WITA</span></div>
+        <div class="stats-grid">
+          <div class="stat-card"><span>Total prediksi</span><strong id="statPredictions">0</strong><i class="bi bi-activity"></i></div>
+          <div class="stat-card"><span>Sudah divalidasi</span><strong id="statValidated">0</strong><i class="bi bi-patch-check"></i></div>
+          <div class="stat-card"><span>Akurasi skor tepat</span><strong id="statAccuracy">—</strong><i class="bi bi-bullseye"></i></div>
+          <div class="stat-card"><span>Data pembelajaran</span><strong id="statLearning">0</strong><i class="bi bi-cpu"></i></div>
+        </div>
+        <div class="content-grid">
+          <div class="panel">
+            <div class="panel-heading"><div><span class="eyebrow">NEW ANALYSIS</span><h4>Buat prediksi pertandingan</h4></div><span class="soft-tag">1X2 Odds</span></div>
+            <form id="predictionForm">
+              <div class="row g-3">
+                <div class="col-md-6"><label class="form-label">Tim Home</label><input class="form-control" id="homeTeam" placeholder="Contoh: Arsenal" required></div>
+                <div class="col-md-6"><label class="form-label">Tim Away</label><input class="form-control" id="awayTeam" placeholder="Contoh: Chelsea" required></div>
+                <div class="col-4"><label class="form-label">Odds Home (1)</label><input class="form-control" id="oddHome" type="number" min="1.01" step="0.01" placeholder="1.85" required></div>
+                <div class="col-4"><label class="form-label">Odds Draw (X)</label><input class="form-control" id="oddDraw" type="number" min="1.01" step="0.01" placeholder="3.40" required></div>
+                <div class="col-4"><label class="form-label">Odds Away (2)</label><input class="form-control" id="oddAway" type="number" min="1.01" step="0.01" placeholder="4.20" required></div>
+                <div class="col-12"><label class="form-label">Tanggal pertandingan</label><input class="form-control" id="matchDate" type="date" required></div>
+              </div>
+              <div class="form-note"><i class="bi bi-info-circle"></i> Nama tim dipakai sebagai identitas saat validasi. Mesin membaca angka odds 1X2 sebagai fitur utama.</div>
+              <button class="btn btn-primary mt-3" id="predictBtn"><i class="bi bi-stars"></i> Proyeksikan Skor</button>
+            </form>
+            <div id="predictionOutput" class="prediction-output d-none"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-heading"><div><span class="eyebrow">MODEL INSIGHT</span><h4>Ringkasan mesin</h4></div><i class="bi bi-cpu panel-icon"></i></div>
+            <div class="insight-block"><span>Metode prediksi</span><b>KNN + Poisson + Boosting</b><small>Ensemble tiga model dengan kalibrasi probabilitas berbasis histori.</small></div>
+            <div class="insight-block"><span>Fitur utama</span><b>Probabilitas 1X2 tersirat</b><small>Odds dinormalisasi untuk mengurangi margin bookmaker.</small></div>
+            <div class="insight-block"><span>Target pembelajaran</span><b>Skor HT dan FT</b><small>Belajar dari skor aktual setelah validasi admin.</small></div>
+            <div class="warning-note"><i class="bi bi-exclamation-triangle"></i><span>Akurasi tidak dijamin. Data sedikit atau tidak seimbang dapat menghasilkan proyeksi yang lemah.</span></div>
+          </div>
+        </div>
+        <div class="panel mt-4">
+          <div class="panel-heading"><div><span class="eyebrow">LATEST ACTIVITY</span><h4>Prediksi terbaru</h4></div><button class="btn btn-sm btn-light" data-goto="reports">Lihat semua <i class="bi bi-arrow-right"></i></button></div>
+          <div class="table-responsive"><table class="table"><thead><tr><th>Tanggal</th><th>Pertandingan</th><th>Odds 1-X-2</th><th>Prediksi HT</th><th>Prediksi FT</th><th>Status</th></tr></thead><tbody id="latestRows"></tbody></table></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-reports">
+        <div class="page-intro"><div><h3>Laporan prediksi</h3><p>Seluruh proyeksi, termasuk yang belum dimainkan dan yang sudah divalidasi.</p></div><button class="btn btn-outline-primary" id="exportBtn"><i class="bi bi-download"></i> Export CSV</button></div>
+        <div class="toolbar"><div class="search-box"><i class="bi bi-search"></i><input id="reportSearch" placeholder="Cari tim atau status..."></div><select class="form-select filter-select" id="reportFilter"><option value="all">Semua status</option><option value="pending">Belum validasi</option><option value="validated">Sudah validasi</option></select></div>
+        <div class="panel table-panel"><div class="table-responsive"><table class="table"><thead><tr><th>Tanggal</th><th>Home - Away</th><th>Odds 1-X-2</th><th>Prediksi HT</th><th>Prediksi FT</th><th>Hasil Aktual</th><th>Status</th></tr></thead><tbody id="reportRows"></tbody></table></div></div>
+      </section>
+
+      <section class="page" id="page-validation">
+        <div class="page-intro"><div><h3>Validasi prediksi</h3><p>Masukkan skor aktual HT dan FT. Validasi akan menjadi data belajar model.</p></div><span class="soft-tag">Admin verification</span></div>
+        <div class="panel"><div class="toolbar"><div class="search-box"><i class="bi bi-search"></i><input id="validationSearch" placeholder="Cari nama tim..."></div><span class="muted small">Urutan terbaru ditampilkan lebih dahulu</span></div><div id="validationList" class="validation-list"></div></div>
+      </section>
+
+      <section class="page" id="page-results">
+        <div class="page-intro"><div><h3>Hasil akhir prediksi</h3><p>Perbandingan proyeksi dengan skor pertandingan yang telah dikonfirmasi.</p></div></div>
+        <div class="stats-grid compact"><div class="stat-card"><span>FT tepat</span><strong id="ftExact">0</strong></div><div class="stat-card"><span>HT tepat</span><strong id="htExact">0</strong></div><div class="stat-card"><span>Rata-rata selisih gol FT</span><strong id="avgError">—</strong></div></div>
+        <div class="stats-grid compact"><div class="stat-card"><span>Log Loss 1X2</span><strong id="metricLogLoss">—</strong></div><div class="stat-card"><span>Brier Score 1X2</span><strong id="metricBrier">—</strong></div><div class="stat-card"><span>MAE gol FT</span><strong id="metricMae">—</strong></div><div class="stat-card"><span>Top-5 Hit Rate</span><strong id="metricTop5">—</strong></div></div>
+        <p class="small text-secondary">Metrik dihitung dari prediksi yang tersimpan sebelum hasil pertandingan divalidasi. Top-5 hanya dihitung untuk prediksi yang memiliki arsip lima skor kandidat.</p>
+        <div class="panel table-panel"><div class="table-responsive"><table class="table"><thead><tr><th>Tanggal</th><th>Pertandingan</th><th>Prediksi HT</th><th>Aktual HT</th><th>Prediksi FT</th><th>Aktual FT</th><th>Evaluasi</th></tr></thead><tbody id="resultRows"></tbody></table></div></div>
+      </section>
+
+      <section class="page" id="page-dataset">
+        <div class="page-intro"><div><h3>All dataset prediksi</h3><p>Dataset prediksi dan hasil validasi yang menjadi sumber pembelajaran.</p></div><button class="btn btn-outline-primary" id="refreshBtn"><i class="bi bi-arrow-clockwise"></i> Refresh</button></div>
+        <div class="toolbar"><div class="search-box"><i class="bi bi-search"></i><input id="datasetSearch" placeholder="Cari ID, tim, atau tanggal..."></div><span class="muted small" id="datasetCount">0 data</span></div>
+        <div class="panel table-panel"><div class="table-responsive"><table class="table"><thead><tr><th>ID</th><th>Dibuat (WITA)</th><th>Pertandingan</th><th>Odds H/D/A</th><th>Prediksi HT</th><th>Prediksi FT</th><th>Aktual HT</th><th>Aktual FT</th><th>Status</th><th>Aksi</th></tr></thead><tbody id="datasetRows"></tbody></table></div></div>
+      </section>
+      <section class="page" id="page-odds-review">
+        <div class="page-intro"><div><h3>Odds Review</h3><p>Temukan pertandingan tervalidasi dengan probabilitas odds 1X2 yang paling mirip, lalu tinjau hasil aktual dan pola kemenangan historisnya.</p></div><span class="soft-tag">Historical similarity</span></div>
+        <div class="panel"><div class="row g-3 align-items-end"><div class="col-md-4"><label class="form-label">Odds Home (1)</label><input class="form-control" id="reviewHome" type="number" min="1.01" step="0.01" placeholder="1.85"></div><div class="col-md-4"><label class="form-label">Odds Draw (X)</label><input class="form-control" id="reviewDraw" type="number" min="1.01" step="0.01" placeholder="3.40"></div><div class="col-md-4"><label class="form-label">Odds Away (2)</label><input class="form-control" id="reviewAway" type="number" min="1.01" step="0.01" placeholder="4.20"></div><div class="col-12"><button class="btn btn-primary" id="reviewOddsBtn"><i class="bi bi-search"></i> Cari odds serupa</button></div></div></div>
+        <div id="oddsReviewOutput" class="panel mt-3"><div class="empty-state">Masukkan odds 1X2 untuk melihat pertandingan historis yang serupa.</div></div>
+      </section>
+      <footer>Q-lay Probability <span>•</span> Incremental learning from validated match data</footer>
+    </main>
+  </div>
+  <div class="toast-container position-fixed bottom-0 end-0 p-3"><div id="appToast" class="toast"><div class="toast-body" id="toastText"></div></div></div>
+  <div class="modal fade" id="editModal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title">Perbaiki data validasi</h5><button class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body"><input type="hidden" id="editId"><label class="form-label">Skor aktual HT</label><div class="score-inputs mb-3"><input class="form-control" id="editHtHome" type="number" min="0"><b>:</b><input class="form-control" id="editHtAway" type="number" min="0"></div><label class="form-label">Skor aktual FT</label><div class="score-inputs"><input class="form-control" id="editFtHome" type="number" min="0"><b>:</b><input class="form-control" id="editFtAway" type="number" min="0"></div></div><div class="modal-footer"><button class="btn btn-light" data-bs-dismiss="modal">Batal</button><button class="btn btn-primary" id="saveEditBtn">Simpan perubahan</button></div></div></div></div>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
