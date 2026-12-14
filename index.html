@@ -15,10 +15,9 @@
       <div class="side-label">WORKSPACE</div>
       <nav id="sideNav">
         <button class="nav-link active" data-page="home"><i class="bi bi-house"></i> Home Prediksi</button>
-        <button class="nav-link" data-page="reports"><i class="bi bi-file-earmark-bar-graph"></i> Laporan Prediksi</button>
+        <button class="nav-link" data-page="reports"><i class="bi bi-file-earmark-bar-graph"></i> Arsip &amp; Detail Prediksi</button>
         <button class="nav-link" data-page="validation"><i class="bi bi-check2-square"></i> Validasi Prediksi</button>
         <button class="nav-link" data-page="results"><i class="bi bi-trophy"></i> Hasil Akhir Prediksi</button>
-        <button class="nav-link" data-page="dataset"><i class="bi bi-database"></i> All Dataset Prediksi</button>
         <button class="nav-link" data-page="odds-review"><i class="bi bi-search-heart"></i> Odds Review</button>
         <button class="nav-link" data-page="performance"><i class="bi bi-speedometer2"></i> Performance Dashboard</button>
         <button class="nav-link" data-page="odds-pattern"><i class="bi bi-diagram-3"></i> Odds Pattern Analyzer</button>
@@ -64,9 +63,10 @@
           </div>
           <div class="panel">
             <div class="panel-heading"><div><span class="eyebrow">MODEL INSIGHT</span><h4>Ringkasan mesin</h4></div><i class="bi bi-cpu panel-icon"></i></div>
-            <div class="insight-block"><span>Metode prediksi</span><b>KNN + Poisson + Boosting</b><small>Ensemble tiga model dengan kalibrasi probabilitas berbasis histori.</small></div>
-            <div class="insight-block"><span>Fitur utama</span><b>Probabilitas 1X2 tersirat</b><small>Odds dinormalisasi untuk mengurangi margin bookmaker.</small></div>
-            <div class="insight-block"><span>Target pembelajaran</span><b>Skor HT dan FT</b><small>Belajar dari skor aktual setelah validasi admin.</small></div>
+            <div class="insight-block"><span>Metode utama aktif</span><b>KNN + Poisson + Gradient-boosted decision stumps</b><small>KNN multi-K, Poisson skor, dan boosted stumps menggunakan odds serta data tervalidasi.</small></div>
+            <div class="insight-block"><span>Odds Clustering</span><b>Truncation kelas H / X / 2</b><small id="modelInsightOddsClass">Belum ada odds prediksi.</small></div>
+            <div class="insight-block"><span>Pembelajaran aktual</span><b id="modelInsightLearning">Memuat data tervalidasi</b><small>Data learning berasal hanya dari record spreadsheet tervalidasi yang memiliki skor FT dan odds valid.</small></div>
+            <div class="insight-block"><span>Metode pendukung</span><b>Temperature calibration; Time-decay KNN; empirical uncertainty</b><small>Elo, Attack/Defense strength, XGBoost native, dan isotonic/Platt calibration terpisah belum diimplementasikan.</small></div>
             <div class="warning-note"><i class="bi bi-exclamation-triangle"></i><span>Akurasi tidak dijamin. Data sedikit atau tidak seimbang dapat menghasilkan proyeksi yang lemah.</span></div>
           </div>
         </div>
@@ -77,7 +77,7 @@
       </section>
 
       <section class="page" id="page-reports">
-        <div class="page-intro"><div><h3>Laporan prediksi</h3><p>Seluruh proyeksi, termasuk yang belum dimainkan dan yang sudah divalidasi.</p></div><button class="btn btn-outline-primary" id="exportBtn"><i class="bi bi-download"></i> Export CSV</button></div>
+        <div class="page-intro"><div><h3>Arsip &amp; Detail Prediksi</h3><p>Semua prediksi, prediksi selesai, dan record tervalidasi dapat diperiksa terpisah dari proses learning.</p></div><button class="btn btn-outline-primary" id="exportBtn"><i class="bi bi-download"></i> Export CSV</button></div>
         <div class="toolbar"><div class="search-box"><i class="bi bi-search"></i><input id="reportSearch" placeholder="Cari tim atau status..."></div><select class="form-select filter-select" id="reportFilter"><option value="all">Semua status</option><option value="pending">Belum validasi</option><option value="validated">Sudah validasi</option></select></div>
         <div class="panel table-panel"><div class="table-responsive"><table class="table"><thead><tr><th>Tanggal</th><th>Home - Away</th><th>Odds 1-X-2</th><th>Prediksi HT</th><th>Prediksi FT</th><th>Hasil Aktual</th><th>Status</th><th>Rincian</th></tr></thead><tbody id="reportRows"></tbody></table></div></div>
       </section>
@@ -92,7 +92,6 @@
         <div class="stats-grid compact"><div class="stat-card"><span>FT tepat</span><strong id="ftExact">0</strong></div><div class="stat-card"><span>HT tepat</span><strong id="htExact">0</strong></div><div class="stat-card"><span>Rata-rata selisih gol FT</span><strong id="avgError">—</strong></div></div>
         <div class="stats-grid compact"><div class="stat-card"><span>Log Loss 1X2</span><strong id="metricLogLoss">—</strong></div><div class="stat-card"><span>Brier Score 1X2</span><strong id="metricBrier">—</strong></div><div class="stat-card"><span>MAE gol FT</span><strong id="metricMae">—</strong></div><div class="stat-card"><span>Top-5 Hit Rate</span><strong id="metricTop5">—</strong></div></div>
         <p class="small text-secondary">Metrik dihitung dari prediksi yang tersimpan sebelum hasil pertandingan divalidasi. Top-5 hanya dihitung untuk prediksi yang memiliki arsip lima skor kandidat.</p>
-        <p id="probabilityMetricNote" class="small text-secondary">Metrik probabilitas hanya memakai sampel dengan tiga probabilitas 1X2 yang valid.</p>
         <div class="panel table-panel"><div class="table-responsive"><table class="table"><thead><tr><th>Tanggal</th><th>Pertandingan</th><th>Prediksi HT</th><th>Aktual HT</th><th>Prediksi FT</th><th>Aktual FT</th><th>Evaluasi</th></tr></thead><tbody id="resultRows"></tbody></table></div></div>
       </section>
 
@@ -137,6 +136,10 @@
         <div class="panel mt-3">
           <div class="panel-heading"><div><span class="eyebrow">PERIOD EVALUATION</span><h4>Evaluasi bulanan</h4></div></div>
           <div class="table-responsive"><table class="table"><thead><tr><th>Periode</th><th>Sampel</th><th>Akurasi FT</th><th>Akurasi 1X2</th></tr></thead><tbody id="perfPeriodRows"></tbody></table></div>
+        </div>
+        <div class="panel mt-3">
+          <div class="panel-heading"><div><span class="eyebrow">NINE-METHOD AUDIT</span><h4>Status metodologi aktual</h4></div></div>
+          <div class="table-responsive"><table class="table"><thead><tr><th>Metode</th><th>Status</th><th>Bukti implementasi</th><th>Metrik aktual</th></tr></thead><tbody id="methodAuditRows"></tbody></table></div>
         </div>
       </section>
 
