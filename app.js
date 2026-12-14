@@ -260,7 +260,7 @@ $("predictionForm").addEventListener("submit",async e=>{
  const probs=normalizedOdds(h,d,a),historical=predictionTrainingRecords($("matchDate").value),pred=learnPredict(probs,$("matchDate").value,[h,d,a]),oddsCluster=smartOddsClassification([h,d,a],historical,.05);
  const mainTotal=totalGoals(pred.bestFt.home,pred.bestFt.away),model25=totalSettlementDistribution(pred.ftDistribution,2.5),signal=dominantSignal(model25);
   const oddsClusterIdentity=oddsClusterClass(h,d,a);
-  if($("modelInsightOddsClass"))$("modelInsightOddsClass").textContent=`Kelas: ${oddsClusterIdentity||"odds tidak valid"} · ${pred.sameClassScoreSamples} sampel kelas untuk skor (${pct(pred.scoreClassShare)} bobot prior)`;
+  if($("modelInsightOddsClass"))$("modelInsightOddsClass").textContent=`Kelas: ${oddsClusterIdentity||"odds tidak valid"} · ${pred.sameClassScoreSamples} sampel skor FT kelas (${pct(pred.scoreClassShare)} bobot prior)`;
   const snapshot={projectionVersion:"3.0-frontend-nine-method-audit",createdAt:new Date().toISOString(),match:{homeTeam:home,awayTeam:away,matchDate:$("matchDate").value},odds:{home:h,draw:d,away:a,implied:{home:probs[0],draw:probs[1],away:probs[2]},cluster:oddsClusterIdentity,clusterParts:[oddsClassValue(h),oddsClassValue(d),oddsClassValue(a)].filter(Boolean)},oneXtwo:{home:pred.oneXtwo[0],draw:pred.oneXtwo[1],away:pred.oneXtwo[2]},ht:{main:pred.ht[0],top5:pred.ht.map(x=>({...x}))},ft:{main:pred.bestFt,top5:pred.ft.slice(0,5).map(x=>({...x})),distribution:pred.ftDistribution.map(x=>[x.home,x.away,x.p])},totalGoals:{main:mainTotal},asianTotal:{model:Object.fromEntries(TOTAL_LINES.map(line=>[line,totalSettlementDistribution(pred.ftDistribution,line)])),knn:Object.fromEntries(TOTAL_LINES.map(line=>[line,knnTotalDistribution(pred.neighborMatches,line)]))},knn:{neighborCount:pred.neighbors,neighbors:pred.neighborMatches.map(({r,d})=>({id:r.id,distance:d,actualFtHome:Number(r.actualFtHome),actualFtAway:Number(r.actualFtAway)})),weighting:"1/(distance² + 0.0025)",kValues:pred.knnKValues,backtest:pred.knnBacktest.metrics,backtestSample:pred.knnBacktest.sample,bestK:pred.knnBacktest.bestK,perKProbabilities:pred.knnPerK},confidence:pred.confidence,method:pred.method,temperature:pred.temperature,overUnder:{signal:signal.signal,confidence:signal.confidence,referenceLine:2.5},methodContributions:{knn:{status:"aktif",role:"Outcome probability and neighbor score distributions"},poisson:{status:"aktif",role:"Statistical FT score distribution"},boosting:{status:"aktif",role:"Odds-feature outcome probability via logistic boosted stumps"},elo:{status:"belum aktif",role:"No chronological Elo rating is implemented"},attackDefense:{status:"belum aktif",role:"No separate attack/defense strength estimates are implemented"},timeDecay:{status:"aktif terbatas",role:"Gaussian distance weighting and chronological KNN backtest; no league/time-decay Elo"},calibration:{status:"aktif terbatas",role:"Temperature scaling is applied when 12 or more training records are available"},uncertainty:{status:"aktif terbatas",role:"Entropy, data support, and neighbor distance form confidence, not probability accuracy"}},ensemble:{weights:"Data-derived components: historical 48%, multi-K KNN 32%, boosted stumps 20%, then odds fallback; weights shown in each run are evidence-dependent"},learning:{status:"dinamis dari record tervalidasi",samples:pred.learningSamples||learningSampleRecords().length,validatedOnly:true,autoPromotion:false}};
   const sampleStrength=Math.min(.82,pred.learningSamples/(pred.learningSamples+15));
   snapshot.method="Weighted historical outcome + multi-K KNN + boosted stumps + market fallback; Poisson score distributions";
@@ -276,7 +276,7 @@ $("predictionForm").addEventListener("submit",async e=>{
     calibration:{status:"belum aktif",role:"The active prediction pipeline does not apply a calibration transform"},
     uncertainty:{status:"heuristik aktif",role:"Entropy, sample support, and neighbor distance; not a calibrated win probability"}
   };
-  snapshot.scoreSimilarity={oddsClass:pred.scoreOddsClass,sameClassSamples:pred.sameClassScoreSamples,scoreClassShare:pred.scoreClassShare,blendRule:"Same-class score prior share = min(0.5, n/(n+25)); heuristic shrinkage, not tuned by out-of-sample validation."};
+  snapshot.scoreSimilarity={oddsClass:pred.scoreOddsClass,sameClassSamples:pred.sameClassScoreSamples,scoreClassShare:pred.scoreClassShare,htScoreClassShare:pred.htScoreClassShare,blendRule:"Global and same-class score priors use min(cap, effective weighted score sample support / (support + shrinkage constant)); support is bounded by both effective sample size and total kernel weight."};
   snapshot.learning.samples=pred.learningSamples;
   snapshot.ensemble={weights:{historicalOutcome:.48*sampleStrength,multiKnn:.32*sampleStrength,boostedStumps:.20*sampleStrength,marketFallback:1-sampleStrength},weightingRule:"sampleStrength = min(0.82, n/(n+15)); component shares within sampleStrength are 48% / 32% / 20%."};
   pendingPrediction={homeTeam:home,awayTeam:away,matchDate:$("matchDate").value,oddHome:h,oddDraw:d,oddAway:a,pHome:pred.oneXtwo[0],pDraw:pred.oneXtwo[1],pAway:pred.oneXtwo[2],oddsPHome:probs[0],oddsPDraw:probs[1],oddsPAway:probs[2],predHtHome:pred.ht[0].home,predHtAway:pred.ht[0].away,predFtHome:pred.bestFt.home,predFtAway:pred.bestFt.away,confidence:pred.confidence,method:pred.method,top5Ft:JSON.stringify(snapshot.ft.top5),top5Ht:JSON.stringify(snapshot.ht.top5),asianTotalModel:JSON.stringify(snapshot.asianTotal.model),asianTotalKnn:JSON.stringify(snapshot.asianTotal.knn),knnNeighborCount:pred.neighbors,predictedTotalGoals:mainTotal,overUnderSignal:signal.signal,overUnderConfidence:signal.confidence==null?"":signal.confidence,projectionSnapshot:JSON.stringify(snapshot),projectionVersion:snapshot.projectionVersion};
@@ -289,7 +289,7 @@ $("predictionForm").addEventListener("submit",async e=>{
  <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">TOTAL GOALS</span><h6>Total gol kandidat FT utama</h6></div><strong>${mainTotal}</strong></div><p class="small text-secondary">Total gol = gol Home + gol Away (${pred.bestFt.home} + ${pred.bestFt.away}). Arah skor utama pada garis 2.50: <b>${mainTotal>2.5?"OVER":mainTotal<2.5?"UNDER":"PUSH"}</b>.</p></div>
   ${renderAsianTotals(pred.ftDistribution,pred.neighborMatches)}
   <div class="score-prob-section"><h6>Kesimpulan Over/Under · Garis 2.50</h6><p class="small mb-1">Arah distribusi seluruh model: <b>${signal.signal}</b>. Probabilitas kemenangan penuh Over: ${pct(model25?.over.fullWin||0)}; Under: ${pct(model25?.under.fullWin||0)}.</p><p class="small text-secondary mb-0">Skor utama dan distribusi seluruh model adalah sinyal berbeda. Ambang arah dominan: selisih probabilitas menang penuh minimal 5 poin persentase (indikator deskriptif, bukan klaim statistik).</p></div>
- <div class="alert alert-light border mt-3"><b>Odds Clustering · H / X / 2:</b> ${esc(oddsClusterIdentity||"Tidak valid")} · ${oddsCluster.n?`Terdapat ${oddsCluster.n} record historis dengan odds per posisi ±0.05 dan favorit sama. Hasil kelompok: Home ${pct(oddsCluster.prob[0])}, Draw ${pct(oddsCluster.prob[1])}, Away ${pct(oddsCluster.prob[2])}.`:"Tidak ditemukan record pada toleransi odds ketat."} Riwayat skor pada kelas yang sama: <b>${pred.sameClassScoreSamples}</b> sampel; kontribusi kelas pada distribusi skor: <b>${pct(pred.scoreClassShare)}</b>. <b>Prediksi model:</b> Home ${pct(pred.oneXtwo[0])}, Draw ${pct(pred.oneXtwo[1])}, Away ${pct(pred.oneXtwo[2])}. KNN 1X2 tetap menggunakan jarak probabilitas odds tersirat; kelas sama hanya menambah prior skor historis yang diperkecil bila sampelnya sedikit, bukan memberi jaminan hasil.</div>
+ <div class="alert alert-light border mt-3"><b>Odds Clustering · H / X / 2:</b> ${esc(oddsClusterIdentity||"Tidak valid")} · ${oddsCluster.n?`Terdapat ${oddsCluster.n} record historis dengan odds per posisi ±0.05 dan favorit sama. Hasil kelompok: Home ${pct(oddsCluster.prob[0])}, Draw ${pct(oddsCluster.prob[1])}, Away ${pct(oddsCluster.prob[2])}.`:"Tidak ditemukan record pada toleransi odds ketat."} Riwayat skor FT pada kelas yang sama: <b>${pred.sameClassScoreSamples}</b> sampel; kontribusi kelas pada distribusi FT: <b>${pct(pred.scoreClassShare)}</b>. <b>Prediksi model:</b> Home ${pct(pred.oneXtwo[0])}, Draw ${pct(pred.oneXtwo[1])}, Away ${pct(pred.oneXtwo[2])}. KNN 1X2 tetap menggunakan jarak probabilitas odds tersirat; kelas sama hanya menambah prior skor historis yang diperkecil bila dukungan sampelnya sedikit, bukan memberi jaminan hasil.</div>
  <div class="confidence">Confidence dukungan model: <b>${pred.confidence}/100</b> · ${esc(pred.method)} · ${pred.neighbors} tetangga terdekat</div>
  <div class="small text-secondary mt-2">${pred.knnBacktest.sample?`KNN memakai walk-forward validation (maksimal 120 target; hanya tanggal yang lebih lama menjadi neighbor).`:"Backtest KNN belum dapat dihitung: belum tersedia cukup record bertanggal lebih awal dari target (misalnya semua hasil validasi pada tanggal yang sama)."} K kandidat: ${pred.knnKValues.join(", ")}. K terbaik berdasarkan Brier Score pada sampel uji: ${pred.knnBacktest.bestK.join(", ")||"belum tersedia"}. Sampel backtest: ${pred.knnBacktest.sample}. Nilai kosong berarti belum ada bukti evaluasi, bukan skor 0 atau model terbaik.</div>
  <div class="table-responsive mt-2"><table class="table table-sm"><thead><tr><th>K</th><th>Pred H</th><th>Pred X</th><th>Pred A</th><th>Backtest Accuracy</th><th>Brier</th><th>Log Loss</th></tr></thead><tbody>${pred.knnKValues.map((k,i)=>{const m=pred.knnBacktest.metrics.find(x=>x.k===k),p=pred.knnPerK[i];return `<tr><td>${k}</td><td>${pct(p[0])}</td><td>${pct(p[1])}</td><td>${pct(p[2])}</td><td>${m&&m.n?(m.accuracy*100).toFixed(1)+"%":"—"}</td><td>${m&&m.n?m.brier.toFixed(3):"—"}</td><td>${m&&m.n?m.logLoss.toFixed(3):"—"}</td></tr>`;}).join("")}</tbody></table></div>
@@ -998,6 +998,8 @@ function qlayEmpiricalScores(neighbors, period = "ft") {
   const counts = new Map();
 
   let total = 0;
+  let squaredWeightTotal = 0;
+  let sampleCount = 0;
 
   const bandwidth = Math.max(
     0.035,
@@ -1033,9 +1035,18 @@ function qlayEmpiricalScores(neighbors, period = "ft") {
     );
 
     total += weight;
+    squaredWeightTotal += weight * weight;
+    sampleCount++;
   });
 
-  return { counts, total };
+  return {
+    counts,
+    total,
+    sampleCount,
+    effectiveSampleSize: squaredWeightTotal
+      ? total * total / squaredWeightTotal
+      : 0
+  };
 }
 
 
@@ -1043,14 +1054,18 @@ function qlayEmpiricalScores(neighbors, period = "ft") {
  * Merge the empirical historical score distribution
  * with a statistical Poisson distribution.
  *
- * Empirical influence increases as historical samples grow.
+ * Empirical influence increases with locally weighted score evidence.
  */
-function qlayScoreDistribution(poissonRows, empirical, sampleCount) {
+function qlayScoreDistribution(poissonRows, empirical) {
   if (!empirical.total) return poissonRows;
 
+  const empiricalEvidence = Math.min(
+    empirical.effectiveSampleSize,
+    empirical.total
+  );
   const empiricalStrength = Math.min(
     0.85,
-    sampleCount / (sampleCount + 12)
+    empiricalEvidence / (empiricalEvidence + 12)
   );
 
   const base = new Map(
@@ -1418,30 +1433,38 @@ function learnPredict(odds, targetDate = null, rawOdds = null) {
 
   const globalFtDistribution = qlayScoreDistribution(
     poissonFt,
-    ftEmpirical,
-    training.length
+    ftEmpirical
   );
 
   const globalHtDistribution = qlayScoreDistribution(
     poissonHt,
-    htEmpirical,
-    training.length
+    htEmpirical
   );
   const sameClassFtEmpirical=qlayEmpiricalScores(sameClassNeighbors,"ft");
   const sameClassHtEmpirical=qlayEmpiricalScores(sameClassNeighbors,"ht");
   const sameClassFtDistribution=qlayScoreDistribution(
     poissonFt,
-    sameClassFtEmpirical,
-    sameClassNeighbors.length
+    sameClassFtEmpirical
   );
   const sameClassHtDistribution=qlayScoreDistribution(
     poissonHt,
-    sameClassHtEmpirical,
-    sameClassNeighbors.length
+    sameClassHtEmpirical
+  );
+  const scoreClassEvidence=Math.min(
+    sameClassFtEmpirical.effectiveSampleSize,
+    sameClassFtEmpirical.total
   );
   const scoreClassShare=Math.min(
     0.5,
-    sameClassNeighbors.length/(sameClassNeighbors.length+25)
+    scoreClassEvidence / (scoreClassEvidence + 25)
+  );
+  const htScoreClassEvidence=Math.min(
+    sameClassHtEmpirical.effectiveSampleSize,
+    sameClassHtEmpirical.total
+  );
+  const htScoreClassShare=Math.min(
+    0.5,
+    htScoreClassEvidence / (htScoreClassEvidence + 25)
   );
   const ftDistribution=qlayBlendScoreDistributions(
     globalFtDistribution,
@@ -1449,7 +1472,7 @@ function learnPredict(odds, targetDate = null, rawOdds = null) {
     scoreClassShare
   );
   const htDistribution=sameClassHtEmpirical.total
-    ?qlayBlendScoreDistributions(globalHtDistribution,sameClassHtDistribution,scoreClassShare)
+    ?qlayBlendScoreDistributions(globalHtDistribution,sameClassHtDistribution,htScoreClassShare)
     :globalHtDistribution;
 
   const topFt = ftDistribution.slice(0, 5);
@@ -1523,8 +1546,9 @@ function learnPredict(odds, targetDate = null, rawOdds = null) {
 
     goalRates: rates,
     scoreOddsClass,
-    sameClassScoreSamples: sameClassNeighbors.length,
-    scoreClassShare
+    sameClassScoreSamples: sameClassFtEmpirical.sampleCount,
+    scoreClassShare,
+    htScoreClassShare
   };
 }
 
