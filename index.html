@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Q-lay Probability</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="style.css?v=20261214-4">
+</head>
+<body>
+  <div id="appView" class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand"><span class="brand-icon"><i class="bi bi-graph-up-arrow"></i></span><span>Q-lay <b>Probability</b></span></div>
+      <div class="side-label">WORKSPACE</div>
+      <nav id="sideNav">
+        <button class="nav-link active" data-page="home"><i class="bi bi-house"></i> Home Prediksi</button>
+        <button class="nav-link" data-page="reports"><i class="bi bi-file-earmark-bar-graph"></i> Arsip &amp; Detail Prediksi</button>
+        <button class="nav-link" data-page="validation"><i class="bi bi-check2-square"></i> Validasi Prediksi</button>
+        <button class="nav-link" data-page="results"><i class="bi bi-trophy"></i> Hasil Akhir Prediksi</button>
+        <button class="nav-link" data-page="odds-review"><i class="bi bi-search-heart"></i> Odds Review</button>
+        <button class="nav-link" data-page="performance"><i class="bi bi-speedometer2"></i> Performance Dashboard</button>
+        <button class="nav-link" data-page="odds-pattern"><i class="bi bi-diagram-3"></i> Odds Pattern Analyzer</button>
+        <button class="nav-link" data-page="quality"><i class="bi bi-shield-check"></i> Prediction Quality Monitor</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="model-status"><span class="status-dot"></span><div><b>Learning engine</b><small id="modelStatus">Menunggu koneksi</small></div></div>
+
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <button class="mobile-menu" id="mobileMenu"><i class="bi bi-list"></i></button>
+        <div><div class="eyebrow">FOOTBALL DATA INTELLIGENCE</div><h2 id="pageTitle">Home Prediksi</h2></div>
+        <div class="top-actions"><span class="live-date" id="todayDate"></span><span class="admin-chip"><i class="bi bi-person-circle"></i> Qy</span></div>
+      </header>
+
+      <section class="page active" id="page-home">
+        <div class="welcome-row"><div><h3>Prediksi berbasis odds</h3><p>Masukkan odds 1X2. Sistem memproyeksikan skor HT dan FT dari pola data yang sudah tervalidasi.</p></div><span class="timezone"><i class="bi bi-clock"></i> WITA</span></div>
+        <div class="stats-grid">
+          <div class="stat-card"><span>Total prediksi</span><strong id="statPredictions">0</strong><i class="bi bi-activity"></i></div>
+          <div class="stat-card"><span>Sudah divalidasi</span><strong id="statValidated">0</strong><i class="bi bi-patch-check"></i></div>
+          <div class="stat-card"><span>Akurasi 1X2</span><strong id="statAccuracy">—</strong><i class="bi bi-bullseye"></i></div>
+          <div class="stat-card"><span>Data pembelajaran</span><strong id="statLearning">0</strong><i class="bi bi-cpu"></i></div>
+        </div>
+        <div class="content-grid">
+          <div class="panel">
+            <div class="panel-heading"><div><span class="eyebrow">NEW ANALYSIS</span><h4>Buat prediksi pertandingan</h4></div><span class="soft-tag">1X2 Odds</span></div>
+            <form id="predictionForm">
+              <div class="row g-3">
+                <div class="col-md-6"><label class="form-label">Tim Home</label><input class="form-control" id="homeTeam" placeholder="Contoh: Arsenal" required></div>
+                <div class="col-md-6"><label class="form-label">Tim Away</label><input class="form-control" id="awayTeam" placeholder="Contoh: Chelsea" required></div>
+                <div class="col-4"><label class="form-label">Odds Home (1)</label><input class="form-control" id="oddHome" type="number" min="1.01" step="0.01" placeholder="1.85" required></div>
+                <div class="col-4"><label class="form-label">Odds Draw (X)</label><input class="form-control" id="oddDraw" type="number" min="1.01" step="0.01" placeholder="3.40" required></div>
+                <div class="col-4"><label class="form-label">Odds Away (2)</label><input class="form-control" id="oddAway" type="number" min="1.01" step="0.01" placeholder="4.20" required></div>
+                <div class="col-12"><label class="form-label">Tanggal pertandingan</label><input class="form-control" id="matchDate" type="date" required></div>
+              </div>
+              <div class="form-note"><i class="bi bi-info-circle"></i> Nama tim dipakai sebagai identitas saat validasi. Mesin membaca angka odds 1X2 sebagai fitur utama.</div>
+              <button class="btn btn-primary mt-3" id="predictBtn"><i class="bi bi-stars"></i> Proyeksikan Skor</button>
+            </form>
+            <div id="predictionOutput" class="prediction-output d-none"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-heading"><div><span class="eyebrow">MODEL INSIGHT</span><h4>Ringkasan mesin</h4></div><i class="bi bi-cpu panel-icon"></i></div>
+            <div class="insight-block"><span>Metode prediksi aktual</span><b>1X2: weighted history + multi-K KNN + boosted stumps + market fallback</b><small>Poisson digunakan untuk distribusi skor HT/FT, bukan sebagai komponen langsung probabilitas 1X2.</small></div>
+            <div class="insight-block"><span>Odds Clustering</span><b>Truncation kelas H / X / 2</b><small id="modelInsightOddsClass">Belum ada odds prediksi.</small></div>
+            <div class="insight-block"><span>Pembelajaran aktual</span><b id="modelInsightLearning">Memuat data tervalidasi</b><small>Data learning berasal hanya dari record spreadsheet tervalidasi yang memiliki skor FT dan odds valid.</small></div>
+            <div class="insight-block"><span>Metode pendukung</span><b>Distance-weighted history; confidence heuristic</b><small>Kalibrasi probabilitas, time-decay temporal, Elo, Attack/Defense, dan XGBoost native belum aktif pada pipeline prediksi.</small></div>
+            <div class="warning-note"><i class="bi bi-exclamation-triangle"></i><span>Akurasi tidak dijamin. Data sedikit atau tidak seimbang dapat menghasilkan proyeksi yang lemah.</span></div>
+          </div>
+        </div>
+        <div class="panel mt-4">
+          <div class="panel-heading"><div><span class="eyebrow">LATEST ACTIVITY</span><h4>Prediksi terbaru</h4></div><button class="btn btn-sm btn-light" data-goto="reports">Lihat semua <i class="bi bi-arrow-right"></i></button></div>
+          <div class="table-responsive"><table class="table"><thead><tr><th>Tanggal</th><th>Pertandingan</th><th>Odds 1-X-2</th><th>Prediksi HT</th><th>Prediksi FT</th><th>Status</th></tr></thead><tbody id="latestRows"></tbody></table></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-reports">
+        <div class="page-intro"><div><h3>Arsip &amp; Detail Prediksi</h3><p>Semua prediksi, prediksi selesai, dan record tervalidasi dapat diperiksa terpisah dari proses learning.</p></div><button class="btn btn-outline-primary" id="exportBtn"><i class="bi bi-download"></i> Export CSV</button></div>
+        <div class="toolbar"><div class="search-box"><i class="bi bi-search"></i><input id="reportSearch" placeholder="Cari tim atau status..."></div><select class="form-select filter-select" id="reportFilter"><option value="all">Semua status</option><option value="pending">Belum validasi</option><option value="validated">Sudah validasi</option></select></div>
+        <div class="panel table-panel"><div class="table-responsive"><table class="table"><thead><tr><th>Tanggal</th><th>Home - Away</th><th>Odds 1-X-2</th><th>Prediksi HT</th><th>Prediksi FT</th><th>Hasil Aktual</th><th>Status</th><th>Rincian</th></tr></thead><tbody id="reportRows"></tbody></table></div></div>
+      </section>
+
+      <section class="page" id="page-validation">
+        <div class="page-intro"><div><h3>Validasi prediksi</h3><p>Masukkan skor aktual HT dan FT. Validasi akan menjadi data belajar model.</p></div><span class="soft-tag">Admin verification</span></div>
+        <div class="panel"><div class="toolbar"><div class="search-box"><i class="bi bi-search"></i><input id="validationSearch" placeholder="Cari nama tim..."></div><span class="muted small">Urutan terbaru ditampilkan lebih dahulu</span></div><div id="validationList" class="validation-list"></div></div>
+      </section>
+
+      <section class="page" id="page-results">
+        <div class="page-intro"><div><h3>Hasil akhir prediksi</h3><p>Perbandingan proyeksi dengan skor pertandingan yang telah dikonfirmasi.</p></div></div>
+        <div class="stats-grid compact"><div class="stat-card"><span>FT tepat</span><strong id="ftExact">0</strong></div><div class="stat-card"><span>HT tepat</span><strong id="htExact">0</strong></div><div class="stat-card"><span>Rata-rata selisih gol FT</span><strong id="avgError">—</strong></div></div>
+        <div class="stats-grid compact"><div class="stat-card"><span>Log Loss 1X2</span><strong id="metricLogLoss">—</strong></div><div class="stat-card"><span>Brier Score 1X2</span><strong id="metricBrier">—</strong></div><div class="stat-card"><span>MAE gol FT</span><strong id="metricMae">—</strong></div><div class="stat-card"><span>Top-5 Hit Rate</span><strong id="metricTop5">—</strong></div></div>
+        <p class="small text-secondary">Metrik dihitung dari prediksi yang tersimpan sebelum hasil pertandingan divalidasi. Top-5 hanya dihitung untuk prediksi yang memiliki arsip lima skor kandidat.</p>
+        <div class="panel table-panel"><div class="table-responsive"><table class="table"><thead><tr><th>Tanggal</th><th>Pertandingan</th><th>Prediksi HT</th><th>Aktual HT</th><th>Prediksi FT</th><th>Aktual FT</th><th>Evaluasi</th></tr></thead><tbody id="resultRows"></tbody></table></div></div>
+      </section>
+
+      <section class="page" id="page-dataset">
+        <div class="page-intro"><div><h3>All dataset prediksi</h3><p>Dataset prediksi dan hasil validasi yang menjadi sumber pembelajaran.</p></div><button class="btn btn-outline-primary" id="refreshBtn"><i class="bi bi-arrow-clockwise"></i> Refresh</button></div>
+        <div class="toolbar"><div class="search-box"><i class="bi bi-search"></i><input id="datasetSearch" placeholder="Cari ID, tim, atau tanggal..."></div><span class="muted small" id="datasetCount">0 data</span></div>
+        <div class="panel table-panel"><div class="table-responsive"><table class="table"><thead><tr><th>ID</th><th>Dibuat (WITA)</th><th>Pertandingan</th><th>Odds H/D/A</th><th>Prediksi HT</th><th>Prediksi FT</th><th>Aktual HT</th><th>Aktual FT</th><th>Status</th><th>Aksi</th></tr></thead><tbody id="datasetRows"></tbody></table></div></div>
+      </section>
+      <section class="page" id="page-odds-review">
+        <div class="page-intro"><div><h3>Odds Review</h3><p>Temukan pertandingan tervalidasi dengan probabilitas odds 1X2 yang paling mirip, lalu tinjau hasil aktual dan pola kemenangan historisnya.</p></div><span class="soft-tag">Historical similarity</span></div>
+        <div class="panel"><div class="row g-3 align-items-end"><div class="col-md-4"><label class="form-label">Odds Home (1)</label><input class="form-control" id="reviewHome" type="number" min="1.01" step="0.01" placeholder="1.85"></div><div class="col-md-4"><label class="form-label">Odds Draw (X)</label><input class="form-control" id="reviewDraw" type="number" min="1.01" step="0.01" placeholder="3.40"></div><div class="col-md-4"><label class="form-label">Odds Away (2)</label><input class="form-control" id="reviewAway" type="number" min="1.01" step="0.01" placeholder="4.20"></div><div class="col-12"><button class="btn btn-primary" id="reviewOddsBtn"><i class="bi bi-search"></i> Cari odds serupa</button></div></div></div>
+        <div id="oddsReviewOutput" class="panel mt-3"><div class="empty-state">Masukkan odds 1X2 untuk melihat pertandingan historis yang serupa.</div></div>
+      </section>
+      <section class="page" id="page-performance">
+        <div class="page-intro"><div><h3>Performance Dashboard</h3><p>Evaluasi prediksi berdasarkan pertandingan tervalidasi dengan data FT lengkap. Satu pertandingan hanya dihitung sekali.</p></div><span class="soft-tag">Model evaluation</span></div>
+        <div class="panel perf-filter-panel">
+          <div class="alert alert-info py-2 small" id="perfDataSourceStatus" role="status">Sumber data: Google Spreadsheet melalui API Apps Script · Memuat dataset online...</div>
+          <div class="panel-heading"><div><span class="eyebrow">FILTER EVALUASI</span><h4>Atur cakupan analisis</h4></div><button class="btn btn-outline-secondary btn-sm" id="perfFilterReset" type="button">Reset filter</button></div>
+          <div class="perf-filters">
+            <label><span>Dari tanggal</span><input class="form-control" type="date" id="perfStartDate"></label>
+            <label><span>Sampai tanggal</span><input class="form-control" type="date" id="perfEndDate"></label>
+            <label><span>Hasil aktual</span><select class="form-select" id="perfOutcomeFilter"><option value="all">Semua hasil</option><option value="0">Home Win</option><option value="1">Draw</option><option value="2">Away Win</option></select></label>
+            <label><span>Hasil gol aktual</span><select class="form-select" id="perfOverUnderFilter"><option value="all">Semua total</option><option value="over">Over 2.5</option><option value="under">Under 2.5</option></select></label>
+            <label><span>Periode grafik</span><select class="form-select" id="perfTrendGranularity"><option value="day">Harian</option><option value="week">Mingguan</option><option value="month" selected>Bulanan</option><option value="all">Semua data</option></select></label>
+            <label><span>Metrik perbandingan</span><select class="form-select" id="perfMetricSelect"><option value="accuracy">Akurasi 1X2 (lebih tinggi lebih baik)</option><option value="brier">Brier Score (lebih rendah lebih baik)</option><option value="logLoss">Log Loss (lebih rendah lebih baik)</option></select></label>
+            <label><span>Minimum sampel per periode</span><input class="form-control" type="number" id="perfMinSamples" min="1" step="1" value="3"></label>
+          </div>
+          <p class="small text-secondary mb-0 mt-3">GitHub Pages hanya meng-host frontend statis; browser tetap meminta data terbaru dari Google Spreadsheet melalui API Apps Script. Dataset tidak disalin/offline ke GitHub. Semua diagram memakai arsip prediksi dan hasil tervalidasi; metode aktif yang output mandirinya tidak disimpan tidak dapat dibandingkan terpisah.</p>
+        </div>
+        <div class="stats-grid compact">
+          <div class="stat-card"><span>Akurasi Skor FT</span><strong id="perfScore">—</strong></div>
+          <div class="stat-card"><span>Akurasi Win 1X2</span><strong id="perfWin">—</strong></div>
+          <div class="stat-card"><span>Akurasi Keseluruhan</span><strong id="perfOverall">—</strong></div>
+          <div class="stat-card"><span>Sampel skor FT</span><strong id="perfSample">0</strong></div>
+        </div>
+        <div class="stats-grid compact mt-3">
+          <div class="stat-card"><span>Total prediksi</span><strong id="perfTotal">0</strong></div>
+          <div class="stat-card"><span>Belum tervalidasi</span><strong id="perfPending">0</strong></div>
+          <div class="stat-card"><span>Akurasi Over/Under 2.50</span><strong id="perfOuAccuracy">—</strong></div>
+          <div class="stat-card"><span>Akurasi Asian Total</span><strong id="perfAsianAccuracy">—</strong></div>
+        </div>
+        <div class="stats-grid compact">
+          <div class="stat-card"><span>Over menang penuh</span><strong id="perfOverWins">0</strong></div>
+          <div class="stat-card"><span>Under menang penuh</span><strong id="perfUnderWins">0</strong></div>
+          <div class="stat-card"><span>Push</span><strong id="perfPush">0</strong></div>
+          <div class="stat-card"><span>Setengah menang/kalah</span><strong id="perfHalf">0</strong></div>
+          <div class="stat-card"><span>Kalah penuh</span><strong id="perfLoss">0</strong></div>
+          <div class="stat-card"><span>Validasi tersedia</span><strong id="perfValidated">0</strong></div>
+        </div>
+        <p class="small text-secondary">Counter settlement dihitung pada setiap garis Asian Total (7 garis) untuk prediksi tervalidasi yang memiliki snapshot. Akurasi O/U memakai garis 2.50; akurasi Asian Total membandingkan kategori settlement paling mungkin pada masing-masing garis.</p>
+        <div class="perf-chart-grid">
+          <section class="panel perf-chart-panel perf-chart-wide"><div class="panel-heading"><div><span class="eyebrow">PROGRES BERDASARKAN WAKTU</span><h4>Akurasi prediksi dari waktu ke waktu</h4></div></div><div id="perfTrendChart"></div><p class="small text-secondary mb-0">FT tepat berarti skor Home dan Away sama persis. Periode dengan sampel di bawah ambang filter tidak ditampilkan.</p></section>
+          <section class="panel perf-chart-panel perf-chart-wide"><div class="panel-heading"><div><span class="eyebrow">PERBANDINGAN YANG BISA DIBUKTIKAN</span><h4>Probabilitas pasar vs model tersimpan</h4></div></div><div id="perfComparisonChart"></div><div class="table-responsive mt-3"><table class="table"><thead><tr><th>Peringkat</th><th>Output tersimpan</th><th>Sampel berpasangan</th><th>Akurasi 1X2</th><th>Brier</th><th>Log Loss</th></tr></thead><tbody id="perfComparisonRows"></tbody></table></div><p class="small text-secondary mb-0" id="perfBenchmarkCoverage">Perbandingan memakai fixture yang memiliki ketiga probabilitas untuk sampel yang sama. Ini evaluasi arsip, bukan bukti bahwa satu metode menyebabkan peningkatan akurasi.</p></section>
+          <section class="panel perf-chart-panel"><div class="panel-heading"><div><span class="eyebrow">CONFUSION MATRIX</span><h4>Prediksi 1X2 vs hasil aktual</h4></div></div><div id="perfConfusionMatrix"></div></section>
+          <section class="panel perf-chart-panel"><div class="panel-heading"><div><span class="eyebrow">RELIABILITY</span><h4>Kalibrasi probabilitas ensemble</h4></div></div><div id="perfReliabilityChart"></div><p class="small text-secondary mb-0">Brier multi-kelas dan reliabilitas dihitung dari probabilitas ensemble yang diarsipkan; ukuran sampel kecil membuat kurva tidak stabil.</p></section>
+          <section class="panel perf-chart-panel"><div class="panel-heading"><div><span class="eyebrow">KESALAHAN SKOR FT</span><h4>Selisih total gol prediksi - aktual</h4></div></div><div id="perfScoreErrorChart"></div></section>
+          <section class="panel perf-chart-panel"><div class="panel-heading"><div><span class="eyebrow">TOTAL GOALS</span><h4>Akurasi arah Over/Under dari skor utama</h4></div></div><div id="perfOverUnderChart"></div><p class="small text-secondary mb-0">Arah dihitung dari total skor FT utama yang tersimpan; bukan dari harga taruhan atau probabilitas distribusi.</p></section>
+          <section class="panel perf-chart-panel"><div class="panel-heading"><div><span class="eyebrow">CONFIDENCE HEURISTIK</span><h4>Dukungan confidence vs akurasi 1X2</h4></div></div><div id="perfConfidenceChart"></div><p class="small text-secondary mb-0">Confidence saat ini menggabungkan dukungan data, jarak tetangga, dan entropy. Ini bukan probabilitas terkalibrasi.</p></section>
+          <section class="panel perf-chart-panel perf-chart-wide"><div class="panel-heading"><div><span class="eyebrow">WALK-FORWARD VALIDATION</span><h4>Evaluasi K tetangga tanpa data masa depan</h4></div></div><div id="perfWalkForwardChart"></div><p class="small text-secondary mb-0">Evaluasi memakai seluruh record eligible bertanggal dan tidak mengikuti filter tampilan. Hanya tanggal yang lebih awal menjadi tetangga; tanggal yang sama atau tidak valid dikecualikan. Jika urutan tanggal tidak menyediakan sampel, hasil ditampilkan sebagai belum tersedia.</p></section>
+          <section class="panel perf-chart-panel perf-chart-wide"><div class="panel-heading"><div><span class="eyebrow">KESAMAAN ODDS</span><h4>Performa menurut kelompok odds tersimpan</h4></div></div><div class="table-responsive"><table class="table"><thead><tr><th>Kelompok odds H/X/A</th><th>Sampel skor / 1X2</th><th>Akurasi 1X2</th><th>FT tepat</th><th>MAE total gol</th></tr></thead><tbody id="perfOddsClusterRows"></tbody></table></div><p class="small text-secondary mb-0">Kelompok diambil dari snapshot prediksi; hasil adalah ringkasan deskriptif dan tidak menyatakan bahwa odds serupa menjamin skor serupa.</p></section>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><span class="eyebrow">1X2 PERFORMANCE</span><h4>Rincian hasil prediksi</h4></div></div>
+          <div class="table-responsive"><table class="table"><thead><tr><th>Jenis hasil aktual</th><th>Jumlah sampel</th><th>Prediksi benar</th><th>Akurasi</th></tr></thead><tbody id="perfOutcomeRows"></tbody></table></div>
+          <p class="small text-secondary mb-0">1X2 adalah hasil utama dan hanya dihitung dari probabilitas 1X2 tersimpan. Skor tepat adalah metrik bonus dan mensyaratkan skor Home serta Away sama persis. Akurasi keseluruhan = 80% akurasi 1X2 + 20% akurasi skor tepat, pada sampel yang memiliki kedua arsip. Akurasi O/U memakai garis 2.50; akurasi Asian Total membandingkan kategori settlement paling mungkin pada seluruh 7 garis.</p>
+        </div>
+        <div class="panel mt-3">
+          <div class="panel-heading"><div><span class="eyebrow">PERIOD EVALUATION</span><h4>Evaluasi bulanan</h4></div></div>
+          <div class="table-responsive"><table class="table"><thead><tr><th>Periode</th><th>Sampel skor</th><th>Sampel 1X2</th><th>Akurasi FT</th><th>Akurasi 1X2</th></tr></thead><tbody id="perfPeriodRows"></tbody></table></div>
+        </div>
+        <div class="panel mt-3">
+          <div class="panel-heading"><div><span class="eyebrow">AUDIT METODE</span><h4>Status implementasi dan bukti evaluasi</h4></div></div>
+          <div class="table-responsive"><table class="table"><thead><tr><th>Metode</th><th>Status</th><th>Bukti implementasi</th><th>Metrik aktual</th></tr></thead><tbody id="methodAuditRows"></tbody></table></div>
+          <p class="small text-secondary mb-0">“Belum diterapkan” berarti metode itu memang tidak digunakan oleh predictor aktif. “Aktif · output mandiri tidak diarsipkan” berarti predictor memakainya, tetapi riwayat hanya menyimpan hasil ensemble/distribusi gabungan sehingga metrik metode itu sendiri belum bisa dihitung. Koneksi Google Spreadsheet tetap online dan berbeda dari status implementasi metode. Menyimpan output komponen pada prediksi mendatang memerlukan perubahan format arsip/backend; tidak dilakukan di sini.</p>
+        </div>
+      </section>
+
+      <section class="page" id="page-odds-pattern">
+        <div class="page-intro"><div><h3>Odds Pattern Analyzer</h3><p>Cari hingga 25 pertandingan tervalidasi dengan probabilitas pasar 1X2 paling mirip, lalu lihat pola hasil historisnya.</p></div><span class="soft-tag">KNN neighbors</span></div>
+        <div class="panel">
+          <div class="row g-3 align-items-end">
+            <div class="col-md-4"><label class="form-label">Odds Home (1)</label><input class="form-control" id="patternHome" type="number" min="1.01" step="0.01" placeholder="1.35"></div>
+            <div class="col-md-4"><label class="form-label">Odds Draw (X)</label><input class="form-control" id="patternDraw" type="number" min="1.01" step="0.01" placeholder="4.80"></div>
+            <div class="col-md-4"><label class="form-label">Odds Away (2)</label><input class="form-control" id="patternAway" type="number" min="1.01" step="0.01" placeholder="8.50"></div>
+            <div class="col-12"><button class="btn btn-primary" id="patternSearchBtn"><i class="bi bi-search"></i> Analisis pola odds</button></div>
+          </div>
+        </div>
+        <div id="patternOutput" class="panel mt-3"><div class="empty-state">Masukkan odds untuk melihat maksimal 25 pertandingan historis yang paling mirip.</div></div>
+      </section>
+
+      <section class="page" id="page-quality">
+        <div class="page-intro"><div><h3>Prediction Quality Monitor</h3><p>Pemeriksaan kelengkapan record dan duplikasi secara baca-saja. Tidak mengubah atau menghapus dataset.</p></div><span class="soft-tag">Read only</span></div>
+        <div class="stats-grid compact">
+          <div class="stat-card"><span>Total record</span><strong id="qualityTotal">0</strong></div>
+          <div class="stat-card"><span>Record tervalidasi</span><strong id="qualityValidated">0</strong></div>
+          <div class="stat-card"><span>Layak evaluasi FT</span><strong id="qualityEligible">0</strong></div>
+          <div class="stat-card"><span>Duplikasi hari yang sama</span><strong id="qualityDuplicates">0</strong></div>
+        </div>
+        <div class="panel">
+          <div class="panel-heading"><div><span class="eyebrow">DATA AUDIT</span><h4>Ringkasan kualitas data</h4></div></div>
+          <div class="table-responsive"><table class="table"><thead><tr><th>Pemeriksaan</th><th>Jumlah</th><th>Keterangan</th></tr></thead><tbody id="qualityRows"></tbody></table></div>
+          <p class="small text-secondary mb-0">Deteksi duplikasi memakai tanggal kickoff + nama tim Home + nama tim Away (normalisasi huruf besar/kecil dan spasi). Pertemuan ulang pada tanggal berbeda tetap dihitung. Hasil audit hanya ditampilkan; record lama tidak diubah.</p>
+        </div>
+      </section>
+
+      <footer>Q-lay Probability <span>•</span> Incremental learning from validated match data</footer>
+    </main>
+  </div>
+  <div class="toast-container position-fixed bottom-0 end-0 p-3"><div id="appToast" class="toast"><div class="toast-body" id="toastText"></div></div></div>
+  <div class="modal fade" id="editModal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title">Perbaiki data validasi</h5><button class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body"><input type="hidden" id="editId"><label class="form-label">Skor aktual HT</label><div class="score-inputs mb-3"><input class="form-control" id="editHtHome" type="number" min="0"><b>:</b><input class="form-control" id="editHtAway" type="number" min="0"></div><label class="form-label">Skor aktual FT</label><div class="score-inputs"><input class="form-control" id="editFtHome" type="number" min="0"><b>:</b><input class="form-control" id="editFtAway" type="number" min="0"></div></div><div class="modal-footer"><button class="btn btn-light" data-bs-dismiss="modal">Batal</button><button class="btn btn-primary" id="saveEditBtn">Simpan perubahan</button></div></div></div></div>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="app.js?v=20261214-7"></script>
+</body>
+</html>
