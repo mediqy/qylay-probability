@@ -15,13 +15,37 @@ function callApi(action,payload={}) {
   if(API_URL.includes("PASTE_YOUR")) return Promise.reject(new Error("Tambahkan URL Web App Google Apps Script di app.js."));
   return fetch(API_URL,{method:"POST",redirect:"follow",cache:"no-store",body:JSON.stringify({action,...payload})}).then(async r=>{const raw=await r.text();let data;try{data=JSON.parse(raw);}catch(e){throw new Error(`Respons API bukan JSON (HTTP ${r.status}). Periksa URL deployment Apps Script dan akses Web App.`);}if(!r.ok)throw new Error(`HTTP ${r.status}: ${data.error||"Permintaan API gagal"}`);if(!data.ok)throw new Error(data.error||"Permintaan gagal");return data;});
 }
-function showApp(){ setDate(); loadData(); }
+function showApp(){ mountLearningPage();setDate(); loadData(); }
 
-function navigate(page){document.querySelectorAll(".page").forEach(p=>p.classList.toggle("active",p.id==="page-"+page));document.querySelectorAll("#sideNav .nav-link").forEach(b=>b.classList.toggle("active",b.dataset.page===page));const labels={home:"Home Prediksi",reports:"Laporan Prediksi",validation:"Validasi Prediksi",results:"Hasil Akhir Prediksi",dataset:"All Dataset Prediksi","odds-review":"Odds Review",performance:"Performance Dashboard","odds-pattern":"Odds Pattern Analyzer",quality:"Prediction Quality Monitor"};$("pageTitle").textContent=labels[page]||page;$("sidebar").classList.remove("open");renderAll();}
+function navigate(page){document.querySelectorAll(".page").forEach(p=>p.classList.toggle("active",p.id==="page-"+page));document.querySelectorAll("#sideNav .nav-link").forEach(b=>b.classList.toggle("active",b.dataset.page===page));const labels={learning:"Learning Data",home:"Home Prediksi",reports:"Laporan Prediksi",validation:"Validasi Prediksi",results:"Hasil Akhir Prediksi",dataset:"All Dataset Prediksi","odds-review":"Odds Review",performance:"Performance Dashboard","odds-pattern":"Odds Pattern Analyzer",quality:"Prediction Quality Monitor"};$("pageTitle").textContent=labels[page]||page;$("sidebar").classList.remove("open");renderAll();}
 document.querySelectorAll("#sideNav [data-page]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.page)));
 document.querySelectorAll("[data-goto]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.goto)));
 $("mobileMenu").addEventListener("click",()=>$("sidebar").classList.toggle("open"));
-async function loadData(){try{const res=await callApi("list");records=res.records||[];$("modelStatus").textContent=`${records.filter(x=>x.status==="validated").length} data tervalidasi`;$("modelStatus").parentElement.querySelector(".status-dot").style.background="#50c58a";renderAll();}catch(e){$("modelStatus").textContent="Belum terhubung";notify(e.message);}}
+function normalizeRecord(raw){
+ const r={...raw};
+ const keyMap=new Map(Object.keys(r).map(k=>[String(k).trim().toLowerCase().replace(/[^a-z0-9]/g,""),k]));
+ const pick=names=>{for(const name of names){const k=keyMap.get(name.toLowerCase().replace(/[^a-z0-9]/g,""));if(k!==undefined&&r[k]!==""&&r[k]!=null)return r[k];}return undefined;};
+ const assign=(target,names)=>{const v=pick(names);if(v!==undefined)r[target]=v;};
+ assign("homeTeam",["homeTeam","home","home_team","teamHome"]);assign("awayTeam",["awayTeam","away","away_team","teamAway"]);
+ assign("matchDate",["matchDate","date","match_date"]);assign("status",["status","validationStatus","validation_status"]);
+ assign("oddHome",["oddHome","oddsHome","odds1","odd1","homeOdds","homeOdd"]);assign("oddDraw",["oddDraw","oddsDraw","oddsX","oddX","drawOdds","drawOdd"]);assign("oddAway",["oddAway","oddsAway","odds2","odd2","awayOdds","awayOdd"]);
+ assign("pHome",["pHome","probHome"]);assign("pDraw",["pDraw","probDraw"]);assign("pAway",["pAway","probAway"]);
+ assign("actualFtHome",["actualFtHome","ftHomeActual","actualHomeFt"]);assign("actualFtAway",["actualFtAway","ftAwayActual","actualAwayFt"]);
+ assign("actualHtHome",["actualHtHome","htHomeActual","actualHomeHt"]);assign("actualHtAway",["actualHtAway","htAwayActual","actualAwayHt"]);
+ assign("predHtHome",["predHtHome","predictedHtHome"]);assign("predHtAway",["predHtAway","predictedHtAway"]);assign("predFtHome",["predFtHome","predictedFtHome"]);assign("predFtAway",["predFtAway","predictedFtAway"]);
+ const status=String(r.status??"").trim().toLowerCase();
+ r.status=["validated","valid","tervalidasi","confirmed","complete","sudah validasi","sudah divalidasi"].includes(status)||r.validated===true?"validated":status;
+ ["oddHome","oddDraw","oddAway","pHome","pDraw","pAway","oddsPHome","oddsPDraw","oddsPAway","actualFtHome","actualFtAway","actualHtHome","actualHtAway","predHtHome","predHtAway","predFtHome","predFtAway"].forEach(k=>{const n=parseNumeric(r[k]);if(n!==null)r[k]=n;});
+ return r;
+}
+function parseNumeric(value){
+ if(value===null||value===undefined||String(value).trim()==="")return null;
+ if(typeof value==="number")return Number.isFinite(value)?value:null;
+ let s=String(value).trim().replace(/\u00a0/g,"").replace(/[％%]/g,"").replace(/,/g,".");
+ const match=s.match(/[-+]?(?:\d+\.?\d*|\.\d+)/);if(!match)return null;
+ const n=Number(match[0]);return Number.isFinite(n)?n:null;
+}
+async function loadData(){try{const res=await callApi("list");records=(res.records||[]).map(normalizeRecord);$("modelStatus").textContent=`${learningSampleRecords().length} data pembelajaran tervalidasi`;$("modelStatus").parentElement.querySelector(".status-dot").style.background="#50c58a";renderAll();}catch(e){$("modelStatus").textContent="Belum terhubung";notify(e.message);}}
 function normalizedOdds(h,d,a){const raw=[1/h,1/d,1/a],sum=raw.reduce((x,y)=>x+y,0);return raw.map(x=>x/sum);}
 function poisson(lambda,k){let p=Math.exp(-lambda);for(let i=1;i<=k;i++)p*=lambda/i;return p;}
 function scoreMatrix(lh,la,max=null){
@@ -38,7 +62,14 @@ function fitGoalRates(target){let best={loss:Infinity,home:1.35,away:1.05};for(l
 function empiricalDistribution(neighbors,period){const counts=new Map();let total=0;neighbors.forEach(({r,d})=>{const rawH=period==="ht"?r.actualHtHome:r.actualFtHome,rawA=period==="ht"?r.actualHtAway:r.actualFtAway;if(rawH===""||rawA===""||rawH==null||rawA==null)return;const hh=Number(rawH),aa=Number(rawA);if(!Number.isFinite(hh)||!Number.isFinite(aa))return;const w=1/(d*d+.0025);const key=`${hh}-${aa}`;counts.set(key,(counts.get(key)||0)+w);total+=w;});return {counts,total};}
 function blendDistribution(base,empirical,blend){const keys=new Set([...base.map(x=>`${x.home}-${x.away}`),...empirical.counts.keys()]);const baseMap=new Map(base.map(x=>[`${x.home}-${x.away}`,x.p]));let out=[...keys].map(key=>{const [home,away]=key.split("-").map(Number);const ep=empirical.total?(empirical.counts.get(key)||0)/empirical.total:0;return {home,away,p:(baseMap.get(key)||0)*(1-blend)+ep*blend};});const sum=out.reduce((s,x)=>s+x.p,0)||1;out.forEach(x=>x.p/=sum);return out.sort((a,b)=>b.p-a.p);}
 function outcomeIndex(r){return +r.actualFtHome>+r.actualFtAway?0:+r.actualFtHome===+r.actualFtAway?1:2;}
-function oddsFeatures(r){return [Number(r.oddsPHome??r.pHome),Number(r.oddsPDraw??r.pDraw),Number(r.oddsPAway??r.pAway)];}
+function oddsFeatures(r){
+ let vals=[r.oddsPHome??r.pHome,r.oddsPDraw??r.pDraw,r.oddsPAway??r.pAway].map(v=>Number(v));
+ if(vals.every(v=>Number.isFinite(v)&&v>1)){const inv=vals.map(v=>1/v),sum=inv.reduce((a,b)=>a+b,0);return inv.map(v=>v/sum);}
+ if(vals.every(v=>Number.isFinite(v)&&v>0&&v<=1)){const sum=vals.reduce((a,b)=>a+b,0);return sum>0?vals.map(v=>v/sum):[];}
+ const raw=[r.oddHome,r.oddDraw,r.oddAway].map(v=>Number(v));
+ if(raw.every(v=>Number.isFinite(v)&&v>1)){const inv=raw.map(v=>1/v),sum=inv.reduce((a,b)=>a+b,0);return inv.map(v=>v/sum);}
+ return [];
+}
 function softmax(v){const m=Math.max(...v),e=v.map(x=>Math.exp(x-m)),sum=e.reduce((a,b)=>a+b,0)||1;return e.map(x=>x/sum);}
 function fitBoostedStumps(training,rounds=45){
   if(training.length<8)return null;
@@ -160,6 +191,7 @@ $("predictionForm").addEventListener("submit",async e=>{
  $("savePredictionBtn").addEventListener("click",savePrediction);
 });
 async function savePrediction(){if(!pendingPrediction)return;const duplicate=records.some(r=>sameDayFixture(r,pendingPrediction));if(duplicate)return notify("Pertandingan dengan tanggal kickoff dan pasangan tim yang sama sudah tercatat. Pertemuan pada tanggal berbeda tetap diperbolehkan.");try{await callApi("create",{record:pendingPrediction});notify("Prediksi tersimpan ke dataset.");pendingPrediction=null;$("predictionOutput").classList.add("d-none");$("predictionForm").reset();setDate();await loadData();}catch(e){notify(e.message);}}
+function formatOdds(r){const vals=[r.oddHome,r.oddDraw,r.oddAway].map(parseNumeric);return vals.every(v=>v!==null&&v>1)?vals.map(v=>v.toFixed(2)).join(" / "):"— / — / —";}
 function statusBadge(r){return `<span class="status-pill ${r.status==="validated"?"status-validated":"status-pending"}">${r.status==="validated"?"Tervalidasi":"Menunggu"}</span>`;}
 function matchName(r){return `<span class="team-cell">${esc(r.homeTeam)} - ${esc(r.awayTeam)}</span>`;}
 function normalizeTeam(value){return String(value??"").trim().toLocaleLowerCase("id-ID").replace(/\s+/g," ");}
@@ -170,9 +202,23 @@ function validScorePair(home,away){return home!==""&&home!=null&&away!==""&&away
 function hasCompleteFt(r){return r.status==="validated"&&validScorePair(r.predFtHome,r.predFtAway)&&validScorePair(r.actualFtHome,r.actualFtAway);}
 function uniqueByFixture(list){const seen=new Set(),out=[];list.forEach(r=>{const key=fixtureKey(r)||`id:${String(r.id??"")}`;if(!key||key==="id:")return;if(seen.has(key))return;seen.add(key);out.push(r);});return out;}
 function evaluationRecords(){return uniqueByFixture(records.filter(hasCompleteFt));}
-function learningSampleRecords(){return uniqueByFixture(records.filter(r=>r.status==="validated"&&validScorePair(r.actualFtHome,r.actualFtAway)&&oddsFeatures(r).every(v=>Number.isFinite(v)&&v>0&&v<=1)&&[r.pHome,r.pDraw,r.pAway].every(v=>Number.isFinite(Number(v))&&Number(v)>0&&Number(v)<=1)));}
+function learningSampleRecords(){
+ return uniqueByFixture(records.filter(r=>r.status==="validated"&&validScorePair(r.actualFtHome,r.actualFtAway)&&oddsFeatures(r).length===3&&oddsFeatures(r).every(v=>Number.isFinite(v)&&v>0&&v<=1)));
+}
 function outcomeName(index){return ["Home Win","Draw","Away Win"][index];}
-function renderAll(){renderStats();renderLatest();renderReports();renderValidation();renderResults();renderDataset();renderOddsReview();renderPerformance();renderQuality();}
+function mountLearningPage(){
+ if($("page-learning"))return;
+ const side=$("sideNav")||document.querySelector(".sidebar nav")||document.querySelector("nav");
+ if(side&&!side.querySelector('[data-page="learning"]')){const nav=document.createElement("button");nav.className="nav-link";nav.dataset.page="learning";nav.innerHTML='<i class="bi bi-mortarboard"></i> Learning Data';side.appendChild(nav);nav.addEventListener("click",()=>navigate("learning"));}
+ const page=document.createElement("section");page.className="page";page.id="page-learning";page.innerHTML=`<div class="page-intro"><div><h3>Learning Data</h3><p>Seluruh record tervalidasi dengan skor FT aktual dan odds 1X2 yang dapat dinormalisasi. Data dibaca dari API dataset yang sudah ada.</p></div></div><div class="stats-grid"><div class="stat-card"><span>Total record API</span><strong id="learnTotal">0</strong></div><div class="stat-card"><span>Validated</span><strong id="learnValidated">0</strong></div><div class="stat-card"><span>Eligible learning</span><strong id="learnEligible">0</strong></div><div class="stat-card"><span>Excluded</span><strong id="learnExcluded">0</strong></div></div><div class="card mt-3"><div class="card-body"><h5>Record yang dipakai</h5><div class="table-responsive"><table class="table"><thead><tr><th>Tanggal</th><th>Pertandingan</th><th>Odds 1-X-2</th><th>Skor FT aktual</th><th>Status</th></tr></thead><tbody id="learningRows"></tbody></table></div></div></div>`;
+ const root=$("mainArea")||document.querySelector("main.main-area")||document.querySelector("main")||document.body;root.appendChild(page);
+}
+function renderLearning(){
+ const all=records.filter(r=>r.status==="validated"),sample=learningSampleRecords(),ids=new Set(sample.map(r=>fixtureKey(r)||String(r.id)));
+ $("learnTotal").textContent=records.length;$("learnValidated").textContent=all.length;$("learnEligible").textContent=sample.length;$("learnExcluded").textContent=all.length-sample.length;
+ $("learningRows").innerHTML=sample.length?sample.map(r=>`<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${formatOdds(r)}</td><td>${score(r.actualFtHome,r.actualFtAway)}</td><td>${statusBadge(r)}</td></tr>`).join(""):'<tr><td colspan="5" class="empty-state">Belum ada record validated yang memenuhi skor FT dan odds 1X2.</td></tr>';
+}
+function renderAll(){renderStats();renderLatest();renderReports();renderValidation();renderResults();renderDataset();renderOddsReview();renderPerformance();renderQuality();if($("page-learning"))renderLearning();}
 function renderStats(){const valid=records.filter(r=>r.status==="validated"),eligible=evaluationRecords(),exact=eligible.filter(r=>+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway);$("statPredictions").textContent=records.length;$("statValidated").textContent=valid.length;$("statLearning").textContent=learningSampleRecords().length;$("statAccuracy").textContent=eligible.length?(exact.length/eligible.length*100).toFixed(1)+"%":"—";}
 function renderPerformance(){
  const list=evaluationRecords(),n=list.length,validated=records.filter(r=>r.status==="validated").length;
@@ -244,7 +290,7 @@ function renderQuality(){
  ].map(row=>`<tr><td>${row[0]}</td><td><b>${row[1]}</b></td><td>${row[2]}</td></tr>`).join("");
 }
 
-function rowCells(r,includeActual=false){return `<td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${(+r.oddHome).toFixed(2)} / ${(+r.oddDraw).toFixed(2)} / ${(+r.oddAway).toFixed(2)}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td><b>${score(r.predFtHome,r.predFtAway)}</b></td>${includeActual?`<td>${r.status==="validated"?score(r.actualFtHome,r.actualFtAway):"—"}</td>`:""}<td>${statusBadge(r)}</td>`;}
+function rowCells(r,includeActual=false){return `<td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${formatOdds(r)}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td><b>${score(r.predFtHome,r.predFtAway)}</b></td>${includeActual?`<td>${r.status==="validated"?score(r.actualFtHome,r.actualFtAway):"—"}</td>`:""}<td>${statusBadge(r)}</td>`;}
 function renderLatest(){const list=[...records].sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).slice(0,6);$("latestRows").innerHTML=list.length?list.map(r=>`<tr>${rowCells(r)}</tr>`).join(""):`<tr><td colspan="6" class="empty-state">Belum ada prediksi.</td></tr>`;}
 function parseJsonField(value,fallback=null){try{return value?JSON.parse(value):fallback;}catch(e){return fallback;}}
 function snapshotFor(r){return parseJsonField(r.projectionSnapshot,null);}
@@ -267,9 +313,9 @@ function renderReports(){
  const list=[...records].sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).filter(r=>(filter==="all"||r.status===filter)&&(`${r.homeTeam} ${r.awayTeam} ${r.status}`).toLowerCase().includes(q));
  $("reportRows").innerHTML=list.length?list.map(r=>`<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${[r.oddHome,r.oddDraw,r.oddAway].map(v=>Number.isFinite(Number(v))?Number(v).toFixed(2):"—").join(" / ")}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td><b>${score(r.predFtHome,r.predFtAway)}</b></td><td>${r.status==="validated"?score(r.actualFtHome,r.actualFtAway):"—"}</td><td>${statusBadge(r)}</td><td><button class="btn btn-sm btn-outline-primary report-detail-toggle" type="button" data-report-toggle="${esc(r.id)}" aria-expanded="false"><i class="bi bi-chevron-down"></i> Lihat detail</button></td></tr><tr class="report-detail-row d-none" data-detail-for="${esc(r.id)}"><td colspan="8">${reportDetail(r)}</td></tr>`).join(""):`<tr><td colspan="8" class="empty-state">Tidak ada data yang cocok.</td></tr>`;
 }
-function renderValidation(){const q=($("validationSearch")?.value||"").toLowerCase(),list=[...records].filter(r=>r.status!=="validated"&&(`${r.homeTeam} ${r.awayTeam}`).toLowerCase().includes(q)).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));$("validationList").innerHTML=list.length?list.map(r=>`<div class="validation-item"><div><b>${matchName(r)}</b><small>${fmtDate(r.matchDate)} · Prediksi HT ${score(r.predHtHome,r.predHtAway)} · FT ${score(r.predFtHome,r.predFtAway)}</small><small>Odds: ${r.oddHome} / ${r.oddDraw} / ${r.oddAway}</small></div><button class="btn btn-primary btn-sm" onclick="openValidation('${r.id}')"><i class="bi bi-check2"></i> Validasi skor</button></div>`).join(""):`<div class="empty-state">Tidak ada prediksi yang menunggu validasi.</div>`;}
+function renderValidation(){const q=($("validationSearch")?.value||"").toLowerCase(),list=[...records].filter(r=>r.status!=="validated"&&(`${r.homeTeam} ${r.awayTeam}`).toLowerCase().includes(q)).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));$("validationList").innerHTML=list.length?list.map(r=>`<div class="validation-item"><div><b>${matchName(r)}</b><small>${fmtDate(r.matchDate)} · Prediksi HT ${score(r.predHtHome,r.predHtAway)} · FT ${score(r.predFtHome,r.predFtAway)}</small><small>Odds: ${formatOdds(r)}</small></div><button class="btn btn-primary btn-sm" onclick="openValidation('${r.id}')"><i class="bi bi-check2"></i> Validasi skor</button></div>`).join(""):`<div class="empty-state">Tidak ada prediksi yang menunggu validasi.</div>`;}
 function renderResults(){const list=evaluationRecords().sort((a,b)=>String(b.validatedAt).localeCompare(String(a.validatedAt)));let ht=0,htN=0,ft=0,error=0;list.forEach(r=>{if(validScorePair(r.predHtHome,r.predHtAway)&&validScorePair(r.actualHtHome,r.actualHtAway)){htN++;if(+r.predHtHome===+r.actualHtHome&&+r.predHtAway===+r.actualHtAway)ht++;}if(+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway)ft++;error+=Math.abs(+r.predFtHome-+r.actualFtHome)+Math.abs(+r.predFtAway-+r.actualFtAway);});$("htExact").textContent=htN?ht:"—";$("ftExact").textContent=ft;$("avgError").textContent=list.length?(error/list.length).toFixed(2):"—";let logLoss=0,brier=0,mae=0,top5=0,top5n=0;list.forEach(r=>{const p=[+r.pHome,+r.pDraw,+r.pAway].map(v=>Math.max(1e-6,Math.min(1-1e-6,v))),y=outcomeIndex(r);logLoss-=Math.log(p[y]);brier+=p.reduce((sum,v,i)=>sum+Math.pow(v-(i===y?1:0),2),0);mae+=(Math.abs(+r.predFtHome-+r.actualFtHome)+Math.abs(+r.predFtAway-+r.actualFtAway))/2;try{const top=JSON.parse(r.top5Ft||"[]");if(top.length){top5n++;if(top.some(x=>+x.home===+r.actualFtHome&&+x.away===+r.actualFtAway))top5++;}}catch(e){}});$("metricLogLoss").textContent=list.length?(logLoss/list.length).toFixed(3):"—";$("metricBrier").textContent=list.length?(brier/list.length).toFixed(3):"—";$("metricMae").textContent=list.length?(mae/list.length).toFixed(2):"—";$("metricTop5").textContent=top5n?(top5/top5n*100).toFixed(1)+"%":"—";$("resultRows").innerHTML=list.length?list.map(r=>`<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td>${score(r.actualHtHome,r.actualHtAway)}</td><td>${score(r.predFtHome,r.predFtAway)}</td><td><b>${score(r.actualFtHome,r.actualFtAway)}</b></td><td>${+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway?'<span class="text-success">FT tepat</span>':'<span class="text-secondary">Belum tepat</span>'}</td></tr>`).join(""):`<tr><td colspan="7" class="empty-state">Belum ada hasil tervalidasi.</td></tr>`;}
-function renderDataset(){const q=($("datasetSearch")?.value||"").toLowerCase(),list=[...records].sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).filter(r=>`${r.id} ${r.homeTeam} ${r.awayTeam} ${r.matchDate}`.toLowerCase().includes(q));$("datasetCount").textContent=`${list.length} data`;$("datasetRows").innerHTML=list.length?list.map(r=>`<tr><td>${esc(r.id)}</td><td>${fmtDate(r.createdAt)}</td><td>${matchName(r)}</td><td>${r.oddHome}/${r.oddDraw}/${r.oddAway}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td>${score(r.predFtHome,r.predFtAway)}</td><td>${r.status==="validated"?score(r.actualHtHome,r.actualHtAway):"—"}</td><td>${r.status==="validated"?score(r.actualFtHome,r.actualFtAway):"—"}</td><td>${statusBadge(r)}</td><td><button class="action-btn" title="Edit hasil" onclick="editRecord('${r.id}')"><i class="bi bi-pencil"></i></button> <button class="action-btn danger" title="Hapus" onclick="deleteRecord('${r.id}')"><i class="bi bi-trash"></i></button></td></tr>`).join(""):`<tr><td colspan="10" class="empty-state">Dataset kosong.</td></tr>`;}
+function renderDataset(){const q=($("datasetSearch")?.value||"").toLowerCase(),list=[...records].sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).filter(r=>`${r.id} ${r.homeTeam} ${r.awayTeam} ${r.matchDate}`.toLowerCase().includes(q));$("datasetCount").textContent=`${list.length} data`;$("datasetRows").innerHTML=list.length?list.map(r=>`<tr><td>${esc(r.id)}</td><td>${fmtDate(r.createdAt)}</td><td>${matchName(r)}</td><td>${formatOdds(r)}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td>${score(r.predFtHome,r.predFtAway)}</td><td>${r.status==="validated"?score(r.actualHtHome,r.actualHtAway):"—"}</td><td>${r.status==="validated"?score(r.actualFtHome,r.actualFtAway):"—"}</td><td>${statusBadge(r)}</td><td><button class="action-btn" title="Edit hasil" onclick="editRecord('${r.id}')"><i class="bi bi-pencil"></i></button> <button class="action-btn danger" title="Hapus" onclick="deleteRecord('${r.id}')"><i class="bi bi-trash"></i></button></td></tr>`).join(""):`<tr><td colspan="10" class="empty-state">Dataset kosong.</td></tr>`;}
 function renderOddsReview(){
  const out=$("oddsReviewOutput");if(!out)return;
  const inputs=["reviewHome","reviewDraw","reviewAway"].map(id=>Number($(id).value));
@@ -287,7 +333,7 @@ function renderOddsReview(){
  const valueRows=names.map((name,i)=>({name,odds:inputs[i],market:market[i],model:model[i],fair:1/Math.max(model[i],1e-9),edge:model[i]-market[i],ev:model[i]*inputs[i]-1}));
  const valueHtml=valueRows.map(x=>`<tr><td>${x.name}</td><td>${x.odds.toFixed(2)}</td><td>${pct(x.market)}</td><td><b>${pct(x.model)}</b></td><td>${x.fair.toFixed(2)}</td><td>${x.edge>=0?"+":""}${pct(x.edge)}</td><td>${(x.ev*100).toFixed(1)}%</td></tr>`).join("");
  const histHtml=names.map((n,i)=>`<div class="probability-card"><span>HISTORIS ${n.toUpperCase()}</span><b>${pct(histProb[i])}</b></div>`).join("");
- const sampleRows=matches.length?matches.map(({r,d})=>`<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${(+r.oddHome).toFixed(2)} / ${(+r.oddDraw).toFixed(2)} / ${(+r.oddAway).toFixed(2)}</td><td><b>${score(r.actualFtHome,r.actualFtAway)}</b></td><td>${d.toFixed(4)}</td></tr>`).join(""):`<tr><td colspan="5" class="empty-state">Belum ada sampel historis tervalidasi.</td></tr>`;
+ const sampleRows=matches.length?matches.map(({r,d})=>`<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${formatOdds(r)}</td><td><b>${score(r.actualFtHome,r.actualFtAway)}</b></td><td>${d.toFixed(4)}</td></tr>`).join(""):`<tr><td colspan="5" class="empty-state">Belum ada sampel historis tervalidasi.</td></tr>`;
  out.innerHTML=`<h5>Market Bias & Value Review</h5>
  <p class="small text-secondary">Perbandingan pasar, hasil historis serupa, dan estimasi model. Bukan jaminan hasil atau rekomendasi taruhan.</p>
  <h6 class="mt-3">Probabilitas pasar vs model</h6>
