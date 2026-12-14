@@ -103,7 +103,8 @@ function fitBoostedStumps(training,rounds=45){
       let best=null;
       for(let f=0;f<featureNames.length;f++){
         const vals=[...new Set(rows.map(r=>r.x[f]))].sort((a,b)=>a-b);
-        const cuts=vals.slice(1).map((v,i)=>(v+vals[i])/2);
+        const cuts=[],stride=Math.max(1,Math.ceil((vals.length-1)/32));
+        for(let i=stride;i<vals.length;i+=stride)cuts.push((vals[i-1]+vals[i])/2);
         for(const cut of cuts){let left=[],right=[];rows.forEach((r,i)=>(r.x[f]<=cut?left:right).push(i));if(left.length<3||right.length<3)continue;
           const mean=a=>a.reduce((sum,i)=>sum+residual[i],0)/(a.length+1.5);
           const lv=mean(left),rv=mean(right),gain=left.length*lv*lv+right.length*rv*rv;
@@ -121,6 +122,73 @@ function fitBoostedStumps(training,rounds=45){
 function predictBoosted(model,odds){
   if(!model)return null;const x=[odds[0],odds[1],odds[2],odds[0]-odds[2],odds[1]-Math.max(odds[0],odds[2])];
   return softmax(model.models.map(m=>{let z=m.base;m.trees.forEach(t=>z+=.12*(x[t.f]<=t.cut?t.lv:t.rv));return z;}));
+}
+const DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES=30;
+const DIXON_COLES_MIN_SAMPLES=20;
+const DIXON_COLES_MIN_LOW_SCORES=5;
+function fitMultinomialLogistic(training){
+ const rows=training.filter(r=>r.status==="validated"&&validScorePair(r.actualFtHome,r.actualFtAway)&&oddsFeatures(r).length===3)
+  .map(r=>({x:[1,...oddsFeatures(r)],y:outcomeIndex(r)}));
+ if(rows.length<DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES)return null;
+ const counts=[0,0,0];rows.forEach(row=>counts[row.y]++);
+ const weights=counts.map(count=>[Math.log((count+.5)/(rows.length+1.5)),0,0,0]);
+ const learningRate=.35,regularization=.02,iterations=250;
+ for(let iter=0;iter<iterations;iter++){
+  const gradients=weights.map(()=>[0,0,0,0]);
+  rows.forEach(row=>{
+   const probabilities=softmax(weights.map(weight=>weight.reduce((sum,value,index)=>sum+value*row.x[index],0)));
+   weights.forEach((_,classIndex)=>{
+    const error=probabilities[classIndex]-(row.y===classIndex?1:0);
+    row.x.forEach((value,featureIndex)=>{gradients[classIndex][featureIndex]+=error*value;});
+   });
+  });
+  weights.forEach((weight,classIndex)=>weight.forEach((value,featureIndex)=>{
+   const penalty=featureIndex===0?0:regularization*value;
+   weight[featureIndex]-=learningRate*(gradients[classIndex][featureIndex]/rows.length+penalty);
+  }));
+ }
+ return {weights,samples:rows.length};
+}
+function predictMultinomialLogistic(model,odds){
+ if(!model||!Array.isArray(odds)||odds.length!==3||odds.some(value=>!Number.isFinite(value)))return null;
+ const features=[1,...odds];
+ return softmax(model.weights.map(weight=>weight.reduce((sum,value,index)=>sum+value*features[index],0)));
+}
+function dixonColesTau(home,away,lambdaHome,lambdaAway,rho){
+ if(home===0&&away===0)return 1-lambdaHome*lambdaAway*rho;
+ if(home===0&&away===1)return 1+lambdaHome*rho;
+ if(home===1&&away===0)return 1+lambdaAway*rho;
+ if(home===1&&away===1)return 1-rho;
+ return 1;
+}
+function fitDixonColes(training){
+ const rows=training.filter(r=>r.status==="validated"&&validScorePair(r.actualFtHome,r.actualFtAway)&&oddsFeatures(r).length===3)
+  .map(r=>({home:Number(r.actualFtHome),away:Number(r.actualFtAway)}));
+ const lowScores=rows.filter(row=>row.home<=1&&row.away<=1);
+ if(rows.length<DIXON_COLES_MIN_SAMPLES||lowScores.length<DIXON_COLES_MIN_LOW_SCORES)
+  return {active:false,rho:null,samples:rows.length,lowScoreSamples:lowScores.length};
+ const lambdaHome=rows.reduce((sum,row)=>sum+row.home,0)/rows.length;
+ const lambdaAway=rows.reduce((sum,row)=>sum+row.away,0)/rows.length;
+ let best={loss:Infinity,rho:0};
+ for(let step=-60;step<=60;step++){
+  const rho=step*.005;
+  let loss=0,valid=true;
+  lowScores.forEach(row=>{
+   const tau=dixonColesTau(row.home,row.away,lambdaHome,lambdaAway,rho);
+   if(tau<=0){valid=false;return;}
+   loss-=Math.log(tau);
+  });
+  if(valid&&loss<best.loss)best={loss,rho};
+ }
+ const shrink=lowScores.length/(lowScores.length+10);
+ return {active:true,rho:best.rho*shrink,samples:rows.length,lowScoreSamples:lowScores.length,lambdaHome,lambdaAway};
+}
+function applyDixonColesCorrection(distribution,lambdaHome,lambdaAway,rho){
+ if(!Number.isFinite(rho))return distribution;
+ const adjusted=distribution.map(row=>({...row,p:row.p*Math.max(.001,dixonColesTau(row.home,row.away,lambdaHome,lambdaAway,rho))}));
+ const total=adjusted.reduce((sum,row)=>sum+row.p,0)||1;
+ adjusted.forEach(row=>row.p/=total);
+ return adjusted;
 }
 function calibrateTemperature(probabilities,training){
   if(training.length<12)return {probabilities,temperature:1};
@@ -315,6 +383,15 @@ function renderOddsNeighborTendencies(neighbors){
  return `<div class="score-prob-section"><span class="eyebrow">KEBIASAAN ODDS SERUPA</span><h6>Kecenderungan ${sample.length} hasil tervalidasi terdekat</h6><div class="probability-grid"><div class="probability-card"><span>HOME WIN</span><b>${pct(outcomes[0]/sample.length)}</b></div><div class="probability-card"><span>DRAW</span><b>${pct(outcomes[1]/sample.length)}</b></div><div class="probability-card"><span>AWAY WIN</span><b>${pct(outcomes[2]/sample.length)}</b></div></div><p class="small mb-1">Over 2.5: <b>${pct(over[0])}</b> · Over 3.5: <b>${pct(over[1])}</b></p><p class="small text-secondary mb-0">Home menutup garis -0.5 / -1.5 / -2.5: ${cover.map((value,i)=>`<b>${pct(value)}</b> pada -${[0.5,1.5,2.5][i]}`).join(" · ")}. Ini frekuensi historis tetangga odds, bukan jaminan hasil.</p></div>`;
 }
 function distance(a,b){return Math.sqrt(a.reduce((s,v,i)=>s+Math.pow(v-b[i],2),0));}
+function renderDiagnosticModels(pred){
+ const probabilityRow=(name,values)=>values
+  ?`<p class="mb-1"><b>${name}:</b> Home ${pct(values[0])} · Draw ${pct(values[1])} · Away ${pct(values[2])}</p>`
+  :`<p class="mb-1"><b>${name}:</b> menunggu minimal ${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES} record tervalidasi (saat ini ${pred.learningSamples}).</p>`;
+ const dixonColes=pred.dixonColes.active
+  ?`<p class="small mb-1"><b>Dixon-Coles:</b> aktif sebagai pembanding · ρ ${pred.dixonColes.rho.toFixed(3)} · ${pred.dixonColes.samples} record tervalidasi, ${pred.dixonColes.lowScoreSamples} skor rendah.</p>${scoreList(pred.dixonColesDistribution.slice(0,5))}`
+  :`<p class="mb-1"><b>Dixon-Coles:</b> menunggu ${DIXON_COLES_MIN_SAMPLES} record tervalidasi dan ${DIXON_COLES_MIN_LOW_SCORES} skor 0-0 sampai 1-1 (saat ini ${pred.dixonColes.samples} record, ${pred.dixonColes.lowScoreSamples} skor rendah).</p>`;
+ return `<div class="score-prob-section"><span class="eyebrow">METODE TAMBAHAN · DIAGNOSTIK TERPISAH</span><h6>Perbandingan, bukan campuran prediksi utama</h6>${probabilityRow("Multinomial Logistic Regression",pred.logisticProbabilities)}${probabilityRow("Gradient Boosting (decision stumps)",pred.boostedProbabilities)}${dixonColes}<p class="small text-secondary mb-0">Semua metode memakai data tervalidasi sebelum waktu prediksi. Hasilnya disimpan terpisah untuk evaluasi; odds pasar + calibration tetap menjadi prediksi 1X2 utama sampai perbandingan walk-forward mendukung perubahan.</p></div>`;
+}
 $("predictionForm").addEventListener("submit",async e=>{
  e.preventDefault();
  const home=$("homeTeam").value.trim(),away=$("awayTeam").value.trim(),h=+$("oddHome").value,d=+$("oddDraw").value,a=+$("oddAway").value;
@@ -325,18 +402,35 @@ $("predictionForm").addEventListener("submit",async e=>{
  const mainTotal=totalGoals(pred.bestFt.home,pred.bestFt.away),model25=totalSettlementDistribution(pred.ftDistribution,2.5),signal=dominantSignal(model25);
   const oddsClusterIdentity=oddsClusterClass(h,d,a);
   if($("modelInsightOddsClass"))$("modelInsightOddsClass").textContent=`Kelas odds H/X/A: ${oddsClusterIdentity||"tidak tersedia"} · ${pred.sameClassScoreSamples} skor FT serupa · bobot prior ${pct(pred.scoreClassShare)}`;
-  const snapshot={projectionVersion:QLAY_LEARNING_VERSION,createdAt:asOf,match:{homeTeam:home,awayTeam:away,matchDate:$("matchDate").value},odds:{home:h,draw:d,away:a,implied:{home:probs[0],draw:probs[1],away:probs[2]},cluster:oddsClusterIdentity,clusterParts:[oddsClassValue(h),oddsClassValue(d),oddsClassValue(a)].filter(Boolean)},oneXtwo:{home:pred.oneXtwo[0],draw:pred.oneXtwo[1],away:pred.oneXtwo[2]},ht:{main:pred.ht[0],top5:pred.ht.map(x=>({...x}))},ft:{main:pred.bestFt,top5:pred.ft.slice(0,5).map(x=>({...x})),distribution:pred.ftDistribution.map(x=>[x.home,x.away,x.p])},totalGoals:{main:mainTotal,distribution:scoreTotalDistribution(pred.ftDistribution)},asianTotal:{model:Object.fromEntries(TOTAL_LINES.map(line=>[line,totalSettlementDistribution(pred.ftDistribution,line)])),knn:Object.fromEntries(TOTAL_LINES.map(line=>[line,knnTotalDistribution(pred.neighborMatches,line)]))},asianHandicap:handicapProjection(pred.ftDistribution),asianHandicapMain:mainHandicapProjection(pred.ftDistribution),scoreLearning:{ht:pred.htGoalRates.correction,ft:pred.goalRates.correction,validatedOnly:true},knn:{neighborCount:pred.neighbors,neighbors:pred.neighborMatches.map(({r,d})=>({id:r.id,distance:d,actualFtHome:Number(r.actualFtHome),actualFtAway:Number(r.actualFtAway)})),weighting:"Gaussian odds-distance kernel with effective-sample shrinkage",kValues:pred.knnKValues,backtest:pred.knnBacktest.metrics,backtestBenchmarks:pred.knnBacktest.benchmarks,backtestSample:pred.knnBacktest.sample,bestK:pred.knnBacktest.bestK,perKProbabilities:pred.knnPerK},probabilityModels:{market:{home:probs[0],draw:probs[1],away:probs[2]},calibratedMarket:{home:pred.oneXtwo[0],draw:pred.oneXtwo[1],away:pred.oneXtwo[2]},knn:{home:pred.knnProbabilities[0],draw:pred.knnProbabilities[1],away:pred.knnProbabilities[2]}},calibration:{method:"Shrunk multiclass temperature calibration",temperature:pred.temperature,unshrunkTemperature:pred.calibrationRawTemperature,samples:pred.calibrationSamples},confidence:pred.confidence,method:pred.method,temperature:pred.temperature,overUnder:{signal:signal.signal,confidence:signal.confidence,referenceLine:2.5},learning:{status:"online dari spreadsheet; validatedAt <= waktu prediksi",samples:pred.learningSamples,validatedOnly:true}};
-  snapshot.methodContributions={
-    oddsClustering:{status:"aktif untuk skor",role:"Exact H/X/2 class contributes a sample-shrunk historical score distribution; not a direct KNN or 1X2 ensemble feature"},
-    knn:{status:"aktif",role:"Normalized implied-odds distance neighbors; multi-K outcome estimates"},
-    poisson:{status:"aktif untuk skor",role:"Independent-goals FT/HT score distributions; not a direct 1X2 ensemble component"},
-    boosting:{status:pred.learningSamples>=8?"aktif terbatas":"belum aktif: minimal 8 training record",role:"Odds-feature logistic boosted stumps; per-method predictions are not separately archived"},
-    ensemble:{status:"aktif",role:"Weighted historical outcome, multi-K KNN, boosted stumps, and market fallback"},
-    elo:{status:"belum aktif",role:"No chronological Elo rating is implemented"},
-    attackDefense:{status:"belum aktif",role:"No separate team attack/defense estimates are implemented"},
-    timeDecay:{status:"belum aktif",role:"Weights use odds distance; elapsed-time decay is not implemented"},
-    calibration:{status:"belum aktif",role:"The active prediction pipeline does not apply a calibration transform"},
-    uncertainty:{status:"heuristik aktif",role:"Entropy, sample support, and neighbor distance; not a calibrated win probability"}
+  const dixonScore=pred.dixonColesDistribution;
+  const snapshot={
+    projectionVersion:QLAY_LEARNING_VERSION,
+    createdAt:asOf,
+    match:{homeTeam:home,awayTeam:away,matchDate:$("matchDate").value},
+    odds:{home:h,draw:d,away:a,implied:{home:probs[0],draw:probs[1],away:probs[2]},cluster:oddsClusterIdentity,clusterParts:[oddsClassValue(h),oddsClassValue(d),oddsClassValue(a)].filter(Boolean)},
+    oneXtwo:{home:pred.oneXtwo[0],draw:pred.oneXtwo[1],away:pred.oneXtwo[2]},
+    ht:{main:pred.ht[0],top5:pred.ht.map(x=>({...x}))},
+    ft:{main:pred.bestFt,top5:pred.ft.slice(0,5).map(x=>({...x})),distribution:pred.ftDistribution.map(x=>[x.home,x.away,x.p])},
+    scoreModels:{dixonColes:{active:pred.dixonColes.active,rho:pred.dixonColes.rho,sampleCount:pred.dixonColes.samples,lowScoreSamples:pred.dixonColes.lowScoreSamples,main:dixonScore?.[0]||null,top5:(dixonScore||[]).slice(0,5).map(x=>({...x}))}},
+    totalGoals:{main:mainTotal,distribution:scoreTotalDistribution(pred.ftDistribution)},
+    asianTotal:{model:Object.fromEntries(TOTAL_LINES.map(line=>[line,totalSettlementDistribution(pred.ftDistribution,line)])),knn:Object.fromEntries(TOTAL_LINES.map(line=>[line,knnTotalDistribution(pred.neighborMatches,line)]))},
+    asianHandicap:handicapProjection(pred.ftDistribution),
+    asianHandicapMain:mainHandicapProjection(pred.ftDistribution),
+    scoreLearning:{ht:pred.htGoalRates.correction,ft:pred.goalRates.correction,validatedOnly:true},
+    knn:{neighborCount:pred.neighbors,neighbors:pred.neighborMatches.map(({r,d})=>({id:r.id,distance:d,actualFtHome:Number(r.actualFtHome),actualFtAway:Number(r.actualFtAway)})),weighting:"Gaussian odds-distance kernel with effective-sample shrinkage",kValues:pred.knnKValues,backtest:pred.knnBacktest.metrics,backtestBenchmarks:pred.knnBacktest.benchmarks,backtestSample:pred.knnBacktest.sample,bestK:pred.knnBacktest.bestK,perKProbabilities:pred.knnPerK},
+    probabilityModels:{
+      market:{home:probs[0],draw:probs[1],away:probs[2]},
+      calibratedMarket:{home:pred.oneXtwo[0],draw:pred.oneXtwo[1],away:pred.oneXtwo[2]},
+      knn:{home:pred.knnProbabilities[0],draw:pred.knnProbabilities[1],away:pred.knnProbabilities[2]},
+      multinomialLogistic:pred.logisticProbabilities,
+      gradientBoosting:pred.boostedProbabilities
+    },
+    calibration:{method:"Shrunk multiclass temperature calibration",temperature:pred.temperature,unshrunkTemperature:pred.calibrationRawTemperature,samples:pred.calibrationSamples},
+    confidence:pred.confidence,
+    method:pred.method,
+    temperature:pred.temperature,
+    overUnder:{signal:signal.signal,confidence:signal.confidence,referenceLine:2.5},
+    learning:{status:"online dari spreadsheet; validatedAt <= waktu prediksi",samples:pred.learningSamples,validatedOnly:true}
   };
   snapshot.scoreSimilarity={oddsClass:pred.scoreOddsClass,sameClassSamples:pred.sameClassScoreSamples,scoreClassShare:pred.scoreClassShare,htScoreClassShare:pred.htScoreClassShare,blendRule:"Global and same-class score priors use min(cap, effective weighted score sample support / (support + shrinkage constant)); support is bounded by both effective sample size and total kernel weight."};
   snapshot.learning.samples=pred.learningSamples;
@@ -345,7 +439,10 @@ $("predictionForm").addEventListener("submit",async e=>{
     calibration:{status:"aktif · learning online",role:"Temperature fitted on prior validated market/outcome pairs and shrunk toward no adjustment"},
     knn:{status:"aktif · diagnostic dan score prior",role:"Odds-similarity benchmark; not blended into primary 1X2"},
     poisson:{status:"aktif untuk distribusi skor",role:"Market-fitted goal rates combined with weighted validated scores"},
-    scoreAlignment:{status:"aktif",role:"FT score distribution is rescaled to match final 1X2 probabilities"}
+    scoreAlignment:{status:"aktif",role:"FT score distribution is rescaled to match final 1X2 probabilities"},
+    dixonColes:{status:pred.dixonColes.active?"diagnostic aktif":"menunggu 20 validasi FT dan minimal 5 skor 0-0 sampai 1-1",role:"Low-score Poisson correction with fitted, sample-shrunk rho; separate from primary FT prediction"},
+    multinomialLogistic:{status:pred.logisticProbabilities?"diagnostic aktif":"menunggu minimal 30 record tervalidasi",role:"Standalone 1X2 softmax logistic prediction; archived separately, not blended into the primary prediction"},
+    gradientBoosting:{status:pred.boostedProbabilities?"diagnostic aktif":"menunggu minimal 30 record tervalidasi",role:"Standalone gradient-boosted decision stumps; not XGBoost and not blended into the primary prediction"}
   };
   pendingPrediction={homeTeam:home,awayTeam:away,matchDate:$("matchDate").value,oddHome:h,oddDraw:d,oddAway:a,pHome:pred.oneXtwo[0],pDraw:pred.oneXtwo[1],pAway:pred.oneXtwo[2],oddsPHome:probs[0],oddsPDraw:probs[1],oddsPAway:probs[2],predHtHome:pred.ht[0].home,predHtAway:pred.ht[0].away,predFtHome:pred.bestFt.home,predFtAway:pred.bestFt.away,confidence:pred.confidence,method:pred.method,top5Ft:JSON.stringify(snapshot.ft.top5),top5Ht:JSON.stringify(snapshot.ht.top5),asianTotalModel:JSON.stringify(snapshot.asianTotal.model),asianTotalKnn:JSON.stringify(snapshot.asianTotal.knn),knnNeighborCount:pred.neighbors,predictedTotalGoals:mainTotal,overUnderSignal:signal.signal,overUnderConfidence:signal.confidence==null?"":signal.confidence,projectionSnapshot:JSON.stringify(snapshot),projectionVersion:snapshot.projectionVersion};
  const out=$("predictionOutput");out.classList.remove("d-none");
@@ -353,6 +450,7 @@ $("predictionForm").addEventListener("submit",async e=>{
  <div class="probability-grid"><div class="probability-card"><span>HOME WIN</span><b>${pct(pred.oneXtwo[0])}</b></div><div class="probability-card"><span>DRAW</span><b>${pct(pred.oneXtwo[1])}</b></div><div class="probability-card"><span>AWAY WIN</span><b>${pct(pred.oneXtwo[2])}</b></div></div>
  <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">HALF TIME</span><h6>Top 5 probabilitas skor HT</h6></div><strong>${scoreLabel(pred.ht[0])}</strong></div>${scoreList(pred.ht)}</div>
  <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">FULL TIME</span><h6>Top 5 probabilitas skor FT</h6></div><strong>${scoreLabel(pred.bestFt)}</strong></div>${scoreList(pred.ft)}</div>
+ ${renderDiagnosticModels(pred)}
  ${renderOddsNeighborTendencies(pred.neighborMatches)}
  ${renderPredictedScoreAnalysis(pred)}
  ${renderAsianHandicaps(pred.ftDistribution)}
@@ -374,7 +472,7 @@ function statusBadge(r){return `<span class="status-pill ${r.status==="validated
 function matchName(r){return `<span class="team-cell">${esc(r.homeTeam)} - ${esc(r.awayTeam)}</span>`;}
 function normalizeTeam(value){return String(value??"").trim().toLocaleLowerCase("id-ID").replace(/\s+/g," ");}
 function matchDay(value){return String(value??"").trim().slice(0,10);}
-function recordTimestamp(r){const value=r.createdAt||r.matchDate||r.validatedAt||"";const time=Date.parse(String(value).replace(" ","T"));return Number.isFinite(time)?time:0;}
+function recordTimestamp(r){const value=r.createdAt||r.validatedAt||r.matchDate||"";const time=Date.parse(normalizedTimestamp(value)||"");return Number.isFinite(time)?time:0;}
 function localTimestampWita(value=new Date()){return new Intl.DateTimeFormat("sv-SE",{timeZone:TZ,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).format(value).replace(" ","T");}
 function normalizedTimestamp(value){
  const text=String(value??"").trim().replace(" ","T");
@@ -527,6 +625,10 @@ function performanceProbabilities(record,source){
   const index=kValues.indexOf(25);
   const candidate=Array.isArray(perK)?perK[index>=0?index:4]:null;
   values=Array.isArray(candidate)?candidate:(candidate&&typeof candidate==="object"?[candidate.home,candidate.draw,candidate.away]:null);
+ }else if(source==="multinomialLogistic"){
+  values=snapshot.probabilityModels?.multinomialLogistic||null;
+ }else if(source==="gradientBoosting"){
+  values=snapshot.probabilityModels?.gradientBoosting||null;
  }
  if(!Array.isArray(values)||values.length!==3)return null;
  const probabilities=values.map(Number),sum=probabilities.reduce((a,b)=>a+b,0);
@@ -540,20 +642,22 @@ function performanceComparison(list){
   market:performanceProbabilities(record,"market"),
   calibrated:performanceProbabilities(record,"calibratedMarket"),
   ensemble:performanceProbabilities(record,"ensemble"),
-  knn:performanceProbabilities(record,"knn25")
+  knn:performanceProbabilities(record,"knn25"),
+  logistic:performanceProbabilities(record,"multinomialLogistic"),
+  boosted:performanceProbabilities(record,"gradientBoosting")
  }));
  const current=rows.some(row=>row.market&&row.calibrated);
- const paired=current
-  ?rows.filter(row=>row.market&&row.calibrated)
-  :rows.filter(row=>row.market&&row.ensemble&&row.knn);
+ const paired=rows.filter(row=>row.market&&(row.calibrated||row.ensemble||row.knn||row.logistic||row.boosted));
  const definitions=[
   {key:"market",label:"Probabilitas odds 1X2",probability:row=>row.market},
   {key:current?"calibrated":"ensemble",label:current?"Pasar + calibration online":"Legacy ensemble tersimpan",probability:row=>current?row.calibrated:row.ensemble},
-  {key:"knn",label:"KNN K=25 · diagnostik",probability:row=>row.knn}
+  {key:"knn",label:"KNN K=25 · diagnostik",probability:row=>row.knn},
+  {key:"multinomialLogistic",label:"Multinomial Logistic · diagnostik",probability:row=>row.logistic},
+  {key:"gradientBoosting",label:"Gradient Boosting stumps · diagnostik",probability:row=>row.boosted}
  ];
  const metrics=definitions.map(definition=>{
   let correct=0,brier=0,logLoss=0;
-  const available=paired.filter(row=>definition.probability(row));
+  const available=rows.filter(row=>row.market&&definition.probability(row));
   available.forEach(row=>{
    const p=definition.probability(row),actual=outcomeIndex(row.record);
    if(p.indexOf(Math.max(...p))===actual)correct++;
@@ -607,12 +711,14 @@ function renderPerformanceTrend(list){
 
 function renderPerformanceComparison(list){
  const {paired,metrics,current}=performanceComparison(list),metricKey=$("perfMetricSelect")?.value||"accuracy";
- const direction=metricKey==="accuracy"?-1:1,sorted=[...metrics].sort((a,b)=>direction*(a[metricKey]-b[metricKey]));
- const availableEvaluation=evaluationRecords(),knnArchived=availableEvaluation.filter(record=>performanceProbabilities(record,"calibratedMarket")&&performanceProbabilities(record,"knn25")).length;
+ const direction=metricKey==="accuracy"?-1:1,sorted=[...metrics].sort((a,b)=>!a.n?(b.n?1:0):!b.n?-1:direction*(a[metricKey]-b[metricKey]));
+ const ranks=new Map(sorted.filter(item=>item.n).map((item,index)=>[item.key,index+1]));
+ const availableEvaluation=evaluationRecords();
+ const archivedCount=source=>availableEvaluation.filter(record=>performanceProbabilities(record,"market")&&performanceProbabilities(record,source)).length;
  const coverage=$("perfBenchmarkCoverage");
  if(coverage)coverage.textContent=current
-  ?`Walk-forward benchmark menampilkan ${paired.length} prediksi baru yang memiliki baseline odds dan probabilitas hasil kalibrasi tersimpan. KNN K=25 ditampilkan sebagai pembanding terpisah pada ${knnArchived} hasil valid; arsip versi lama tidak dicampur ke skor calibration.`
-  :`Belum ada hasil tervalidasi dari model baru. Menampilkan arsip legacy secara terpisah: ${paired.length} fixture memiliki odds, ensemble, dan KNN K=25 tersimpan.`;
+  ?`Setiap metode dibandingkan dengan odds pada fixture yang memiliki kedua output. Arsip valid: calibration ${archivedCount("calibratedMarket")}, KNN K=25 ${archivedCount("knn25")}, Logistic ${archivedCount("multinomialLogistic")}, Gradient Boosting ${archivedCount("gradientBoosting")}.`
+  :`Belum ada output calibration model baru. Arsip legacy ditampilkan terpisah bila tersedia; metode diagnostik baru hanya muncul setelah ambang data dan hasil validasinya tersedia.`;
  if(!paired.length){
   $("perfComparisonChart").innerHTML='<div class="empty-state">Belum ada prediksi tervalidasi yang cukup untuk membandingkan model 1X2. Hasilnya akan muncul setelah forecast versi baru divalidasi.</div>';
   $("perfComparisonRows").innerHTML='<tr><td colspan="6" class="empty-state">Perbandingan belum tersedia.</td></tr>';
@@ -623,8 +729,8 @@ function renderPerformanceComparison(list){
   const value=item[metricKey],width=Math.max(2,Math.min(100,value/maximum*100)),formatted=metricKey==="accuracy"?`${(value*100).toFixed(1)}%`:value.toFixed(3);
   return `<div class="metric-bar-row"><span>${esc(item.label)}</span><div class="metric-bar-track"><i style="width:${width}%"></i></div><b>${formatted}</b></div>`;
  }).join("");
- $("perfComparisonChart").innerHTML=`<div class="small text-secondary mb-2">Sampel berpasangan: <b>${paired.length}</b> · ${metricKey==="accuracy"?"nilai lebih tinggi lebih baik":"nilai lebih rendah lebih baik"}</div>${bars}`;
- $("perfComparisonRows").innerHTML=sorted.map((item,index)=>`<tr><td>${index+1}</td><td>${esc(item.label)}</td><td>${item.n}</td><td>${item.accuracy===null?"—":(item.accuracy*100).toFixed(1)+"%"}</td><td>${item.brier===null?"—":item.brier.toFixed(3)}</td><td>${item.logLoss===null?"—":item.logLoss.toFixed(3)}</td></tr>`).join("");
+ $("perfComparisonChart").innerHTML=`<div class="small text-secondary mb-2">Fixture yang memiliki pasangan output market/metode: <b>${paired.length}</b> · ${metricKey==="accuracy"?"nilai lebih tinggi lebih baik":"nilai lebih rendah lebih baik"}</div>${bars}`;
+ $("perfComparisonRows").innerHTML=sorted.map(item=>`<tr><td>${ranks.get(item.key)||"—"}</td><td>${esc(item.label)}</td><td>${item.n}</td><td>${item.accuracy===null?"—":(item.accuracy*100).toFixed(1)+"%"}</td><td>${item.brier===null?"—":item.brier.toFixed(3)}</td><td>${item.logLoss===null?"—":item.logLoss.toFixed(3)}</td></tr>`).join("");
  return {paired,metrics,current};
 }
 
@@ -741,9 +847,16 @@ function renderPerformanceOddsClusters(list){
  }).join(""):`<tr><td colspan="5" class="empty-state">Belum ada kelompok odds yang memenuhi minimum ${performanceMinimumSamples()} sampel.</td></tr>`;
 }
 
-function renderPerformanceMethodAudit(comparison){
+function renderPerformanceMethodAudit(comparison,filteredRecords){
  const metricByKey=new Map(comparison.metrics.map(metric=>[metric.key,metric]));
+ const learning=learningSampleRecords();
+ const lowScoreSamples=learning.filter(r=>Number(r.actualFtHome)<=1&&Number(r.actualFtAway)<=1).length;
+ const dixonEvaluations=(filteredRecords||evaluationRecords()).filter(r=>snapshotFor(r)?.scoreModels?.dixonColes?.active&&validScorePair(snapshotFor(r)?.scoreModels?.dixonColes?.main?.home,snapshotFor(r)?.scoreModels?.dixonColes?.main?.away));
+ const dixonExact=dixonEvaluations.filter(r=>{const main=snapshotFor(r).scoreModels.dixonColes.main;return Number(main.home)===Number(r.actualFtHome)&&Number(main.away)===Number(r.actualFtAway);}).length;
  const describe=key=>{
+  if(key==="dixonColes")return dixonEvaluations.length
+   ?`FT exact ${((dixonExact/dixonEvaluations.length)*100).toFixed(1)}%; n=${dixonEvaluations.length}.`
+   :"Belum ada hasil valid dengan output Dixon-Coles tersimpan.";
   const metric=metricByKey.get(key);
   return metric&&metric.n?`Akurasi ${(metric.accuracy*100).toFixed(1)}%; Brier ${metric.brier.toFixed(3)}; Log Loss ${metric.logLoss.toFixed(3)}; n=${metric.n}.`:"Belum tersedia: tidak ada sampel berpasangan yang cukup.";
  };
@@ -753,15 +866,21 @@ function renderPerformanceMethodAudit(comparison){
   ["KNN odds similarity","KNN menjadi diagnostik dan pendukung distribusi skor; tidak dicampur ke 1X2 utama tanpa bukti benchmark.","knn",true,"Minimal 1 tetangga tervalidasi untuk prediksi; 5 record historis sebelum benchmark walk-forward KNN"],
   ["Poisson + empirical scores","Distribusi skor HT/FT menggabungkan goal-rate Poisson, pasangan skor prediksi-vs-aktual, dan skor historis berbobot.",null,true,"Poisson: 0 record historis; prior/koreksi skor mulai dari 1 record dengan skor aktual yang relevan"],
   ["Odds clustering","Kelas odds H/X/A dipakai sebagai prior skor yang di-shrink, bukan sebagai bukti kemenangan independen.",null,true,"Minimal 1 record tervalidasi pada kelas H/X/A yang sama; jika 0, prior kelas tidak aktif dan skor memakai sampel odds terdekat"],
-  ["Dixon-Coles","Belum diterapkan sebagai koreksi skor rendah terpisah.",null,false,"Tidak tersedia"],
-  ["Multinomial Logistic Regression","Tidak digunakan di pipeline model saat ini.",null,false,"Tidak tersedia"],
-  ["Gradient Boosting / XGBoost","Tidak digunakan di pipeline model saat ini; tidak diklaim sebagai kontribusi prediksi aktif.",null,false,"Tidak tersedia"]
+  ["Dixon-Coles","Koreksi low-score Poisson sebagai distribusi skor pembanding; rho di-fit dan di-shrink dari skor tervalidasi.", "dixonColes",true,"Minimal 20 record tervalidasi dengan FT dan odds valid, termasuk 5 skor 0-0 sampai 1-1"],
+  ["Multinomial Logistic Regression","Model softmax multinomial standalone untuk peluang 1X2; disimpan sebagai diagnostik, bukan dicampur ke model utama.","multinomialLogistic",true,`Minimal ${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES} record tervalidasi dengan odds dan hasil FT`],
+  ["Gradient Boosting (decision stumps)","Model boosted decision stumps standalone untuk peluang 1X2; diagnostik terpisah, bukan XGBoost.","gradientBoosting",true,`Minimal ${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES} record tervalidasi dengan odds dan hasil FT`]
  ];
  const html=methods.map(([name,evidence,key,active,minimum])=>{
   const metric=key?metricByKey.get(key):null;
-  const status=!active?"Tidak digunakan":key?(metric&&metric.n?"Aktif · terukur di benchmark":name==="Online Temperature Calibration"?"Aktif · menunggu hasil validasi versi baru":"Aktif · belum ada sampel benchmark"):"Aktif · tidak punya metrik 1X2 mandiri";
-  const statusClass=!active?"not-implemented":metric&&metric.n?"evaluated":"insufficient";
-  return `<tr><td>${esc(name)}</td><td><span class="method-status ${statusClass}">${status}</span></td><td>${esc(minimum)}</td><td>${esc(evidence)}</td><td>${esc(key?describe(key):"Tidak dapat dinilai terpisah dari benchmark 1X2.")}</td></tr>`;
+  const ready=key==="dixonColes"
+   ?learning.length>=DIXON_COLES_MIN_SAMPLES&&lowScoreSamples>=DIXON_COLES_MIN_LOW_SCORES
+   :key==="multinomialLogistic"||key==="gradientBoosting"
+    ?learning.length>=DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES
+    :true;
+  const measured=key==="dixonColes"?dixonEvaluations.length>0:metric&&metric.n>0;
+  const status=!active?"Tidak digunakan":!ready?"Menunggu minimum data":measured?"Aktif · terukur":"Aktif · menunggu forecast tervalidasi";
+  const statusClass=!active?"not-implemented":measured?"evaluated":"insufficient";
+  return `<tr><td>${esc(name)}</td><td><span class="method-status ${statusClass}">${status}</span></td><td>${esc(minimum)}</td><td>${esc(evidence)}</td><td>${esc(key?describe(key):"Tidak dinilai sebagai model 1X2 mandiri.")}</td></tr>`;
  }).join("");
  $("methodAuditRows").innerHTML=html;
 }
@@ -776,7 +895,7 @@ function renderPerformanceVisuals(list){
  renderPerformanceConfidence(list);
  renderPerformanceWalkForward();
  renderPerformanceOddsClusters(list);
- renderPerformanceMethodAudit(comparison);
+ renderPerformanceMethodAudit(comparison,list);
 }
 function oddsSampleRecords(){
  return uniqueByFixture(records.filter(r=>r.status==="validated"&&validScorePair(r.actualFtHome,r.actualFtAway)&&oddsFeatures(r).length===3&&oddsFeatures(r).every(v=>Number.isFinite(v)&&v>0&&v<=1)));
@@ -846,7 +965,7 @@ function renderReports(){
  $("reportRows").innerHTML=list.length?list.map(r=>`<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${[r.oddHome,r.oddDraw,r.oddAway].map(v=>Number.isFinite(Number(v))?Number(v).toFixed(2):"—").join(" / ")}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td><b>${score(r.predFtHome,r.predFtAway)}</b></td><td>${r.status==="validated"?score(r.actualFtHome,r.actualFtAway):"—"}</td><td>${statusBadge(r)}</td><td><button class="btn btn-sm btn-outline-primary report-detail-toggle" type="button" data-report-toggle="${esc(r.id)}" aria-expanded="false"><i class="bi bi-chevron-down"></i> Lihat detail</button></td></tr><tr class="report-detail-row d-none" data-detail-for="${esc(r.id)}"><td colspan="8">${reportDetail(r)}</td></tr>`).join(""):`<tr><td colspan="8" class="empty-state">Tidak ada data yang cocok.</td></tr>`;
 }
 function renderValidation(){const q=($("validationSearch")?.value||"").toLowerCase(),list=[...records].filter(r=>r.status!=="validated"&&(`${r.homeTeam} ${r.awayTeam}`).toLowerCase().includes(q)).sort(newestFirst);$("validationList").innerHTML=list.length?list.map(r=>`<div class="validation-item"><div><b>${matchName(r)}</b><small>${fmtDate(r.matchDate)} · Prediksi HT ${score(r.predHtHome,r.predHtAway)} · FT ${score(r.predFtHome,r.predFtAway)}</small><small>Odds: ${formatOdds(r)}</small></div><button class="btn btn-primary btn-sm" onclick="openValidation('${r.id}')"><i class="bi bi-check2"></i> Validasi skor</button></div>`).join(""):`<div class="empty-state">Tidak ada prediksi yang menunggu validasi.</div>`;}
-function renderResults(){const list=evaluationRecords().sort((a,b)=>normalizedTimestamp(b.validatedAt).localeCompare(normalizedTimestamp(a.validatedAt)));let ht=0,htN=0,ft=0,error=0;list.forEach(r=>{if(validScorePair(r.predHtHome,r.predHtAway)&&validScorePair(r.actualHtHome,r.actualHtAway)){htN++;if(+r.predHtHome===+r.actualHtHome&&+r.predHtAway===+r.actualHtAway)ht++;}if(+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway)ft++;error+=Math.abs(+r.predFtHome-+r.actualFtHome)+Math.abs(+r.predFtAway-+r.actualFtAway);});$("htExact").textContent=htN?ht:"—";$("ftExact").textContent=ft;$("avgError").textContent=list.length?(error/list.length).toFixed(2):"—";let logLoss=0,brier=0,mae=0,top5=0,top5n=0;list.forEach(r=>{const p=[+r.pHome,+r.pDraw,+r.pAway].map(v=>Math.max(1e-6,Math.min(1-1e-6,v))),y=outcomeIndex(r);logLoss-=Math.log(p[y]);brier+=p.reduce((sum,v,i)=>sum+Math.pow(v-(i===y?1:0),2),0);mae+=(Math.abs(+r.predFtHome-+r.actualFtHome)+Math.abs(+r.predFtAway-+r.actualFtAway))/2;try{const top=JSON.parse(r.top5Ft||"[]");if(top.length){top5n++;if(top.some(x=>+x.home===+r.actualFtHome&&+x.away===+r.actualFtAway))top5++;}}catch(e){}});$("metricLogLoss").textContent=list.length?(logLoss/list.length).toFixed(3):"—";$("metricBrier").textContent=list.length?(brier/list.length).toFixed(3):"—";$("metricMae").textContent=list.length?(mae/list.length).toFixed(2):"—";$("metricTop5").textContent=top5n?(top5/top5n*100).toFixed(1)+"%":"—";$("resultRows").innerHTML=list.length?list.map(r=>`<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td>${score(r.actualHtHome,r.actualHtAway)}</td><td>${score(r.predFtHome,r.predFtAway)}</td><td><b>${score(r.actualFtHome,r.actualFtAway)}</b></td><td>${+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway?'<span class="text-success">FT tepat</span>':'<span class="text-secondary">Belum tepat</span>'}</td></tr>`).join(""):`<tr><td colspan="7" class="empty-state">Belum ada hasil tervalidasi.</td></tr>`;}
+function renderResults(){const list=evaluationRecords().sort(newestFirst);let ht=0,htN=0,ft=0,error=0;list.forEach(r=>{if(validScorePair(r.predHtHome,r.predHtAway)&&validScorePair(r.actualHtHome,r.actualHtAway)){htN++;if(+r.predHtHome===+r.actualHtHome&&+r.predHtAway===+r.actualHtAway)ht++;}if(+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway)ft++;error+=Math.abs(+r.predFtHome-+r.actualFtHome)+Math.abs(+r.predFtAway-+r.actualFtAway);});$("htExact").textContent=htN?ht:"—";$("ftExact").textContent=ft;$("avgError").textContent=list.length?(error/list.length).toFixed(2):"—";let logLoss=0,brier=0,mae=0,top5=0,top5n=0;list.forEach(r=>{const p=[+r.pHome,+r.pDraw,+r.pAway].map(v=>Math.max(1e-6,Math.min(1-1e-6,v))),y=outcomeIndex(r);logLoss-=Math.log(p[y]);brier+=p.reduce((sum,v,i)=>sum+Math.pow(v-(i===y?1:0),2),0);mae+=(Math.abs(+r.predFtHome-+r.actualFtHome)+Math.abs(+r.predFtAway-+r.actualFtAway))/2;try{const top=JSON.parse(r.top5Ft||"[]");if(top.length){top5n++;if(top.some(x=>+x.home===+r.actualFtHome&&+x.away===+r.actualFtAway))top5++;}}catch(e){}});$("metricLogLoss").textContent=list.length?(logLoss/list.length).toFixed(3):"—";$("metricBrier").textContent=list.length?(brier/list.length).toFixed(3):"—";$("metricMae").textContent=list.length?(mae/list.length).toFixed(2):"—";$("metricTop5").textContent=top5n?(top5/top5n*100).toFixed(1)+"%":"—";$("resultRows").innerHTML=list.length?list.map(r=>`<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td>${score(r.actualHtHome,r.actualHtAway)}</td><td>${score(r.predFtHome,r.predFtAway)}</td><td><b>${score(r.actualFtHome,r.actualFtAway)}</b></td><td>${+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway?'<span class="text-success">FT tepat</span>':'<span class="text-secondary">Belum tepat</span>'}</td></tr>`).join(""):`<tr><td colspan="7" class="empty-state">Belum ada hasil tervalidasi.</td></tr>`;}
 function renderDataset(){const q=($("datasetSearch")?.value||"").toLowerCase(),list=[...records].sort(newestFirst).filter(r=>`${r.id} ${r.homeTeam} ${r.awayTeam} ${r.matchDate}`.toLowerCase().includes(q));$("datasetCount").textContent=`${list.length} data`;$("datasetRows").innerHTML=list.length?list.map(r=>`<tr><td>${esc(r.id)}</td><td>${fmtDate(r.createdAt)}</td><td>${matchName(r)}</td><td>${formatOdds(r)}</td><td>${score(r.predHtHome,r.predHtAway)}</td><td>${score(r.predFtHome,r.predFtAway)}</td><td>${r.status==="validated"?score(r.actualHtHome,r.actualHtAway):"—"}</td><td>${r.status==="validated"?score(r.actualFtHome,r.actualFtAway):"—"}</td><td>${statusBadge(r)}</td><td><button class="action-btn" title="Edit hasil" onclick="editRecord('${r.id}')"><i class="bi bi-pencil"></i></button> <button class="action-btn danger" title="Hapus" onclick="deleteRecord('${r.id}')"><i class="bi bi-trash"></i></button></td></tr>`).join(""):`<tr><td colspan="10" class="empty-state">Dataset kosong.</td></tr>`;}
 function renderOddsReview(){
  const out=$("oddsReviewOutput");if(!out)return;
@@ -888,7 +1007,7 @@ $("reportRows").addEventListener("click",e=>{const button=e.target.closest("[dat
 ["perfStartDate","perfEndDate","perfOutcomeFilter","perfOverUnderFilter","perfTrendGranularity","perfMetricSelect","perfMinSamples"].forEach(id=>$(id).addEventListener(id==="perfMinSamples"?"input":"change",renderPerformance));
 $("perfFilterReset").addEventListener("click",()=>{$("perfStartDate").value="";$("perfEndDate").value="";$("perfOutcomeFilter").value="all";$("perfOverUnderFilter").value="all";$("perfTrendGranularity").value="month";$("perfMetricSelect").value="accuracy";$("perfMinSamples").value="3";renderPerformance();});
 $("refreshBtn").addEventListener("click",loadData);
-$("patternSearchBtn").addEventListener("click",()=>{const vals=["patternHome","patternDraw","patternAway"].map(id=>Number($(id).value));if(vals.some(v=>!Number.isFinite(v)||v<=1))return notify("Masukkan ketiga odds lebih besar dari 1.00.");renderPatternForOdds(vals);});
+$("patternSearchBtn").addEventListener("click",()=>{const side=$("patternSide").value,target=parseNumeric($("patternOddsValue").value);if(!["home","draw","away"].includes(side))return notify("Pilih odds Home, Draw, atau Away yang valid.");if(target===null||target<=1)return notify("Masukkan odds yang lebih besar dari 1.00.");renderOddsTree(side,target);});
 showApp();
 $("exportBtn").addEventListener("click",()=>{const cols=["id","createdAt","matchDate","homeTeam","awayTeam","oddHome","oddDraw","oddAway","predHtHome","predHtAway","predFtHome","predFtAway","actualHtHome","actualHtAway","actualFtHome","actualFtAway","status"];const csv=[cols.join(","),...records.map(r=>cols.map(k=>`"${String(r[k]??"").replace(/"/g,'""')}"`).join(","))].join("\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}));a.download="q-lay-dataset.csv";a.click();URL.revokeObjectURL(a.href);});
 
@@ -1519,6 +1638,13 @@ function learnPredict(odds, rawOdds = null, asOf = null) {
    */
   const calibration=qlayFitMarketTemperature(training);
   const ensemble=qlayApplyTemperature(odds,calibration.temperature);
+  const logisticModel=fitMultinomialLogistic(training);
+  const logisticProbabilities=predictMultinomialLogistic(logisticModel,odds);
+  const boostedModel=training.length>=DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES
+    ?fitBoostedStumps(training,15)
+    :null;
+  const boostedProbabilities=predictBoosted(boostedModel,odds);
+  const dixonColes=fitDixonColes(training);
 
   const backtest = qlayWalkForwardBacktest(training);
 
@@ -1611,6 +1737,13 @@ function learnPredict(odds, rawOdds = null, asOf = null) {
   const htDistribution=sameClassHtEmpirical.total
     ?qlayBlendScoreDistributions(globalHtDistribution,sameClassHtDistribution,htScoreClassShare)
     :globalHtDistribution;
+  const dixonColesDistribution=dixonColes.active
+    ?qlayReconcileScoreOutcomes(qlayBlendScoreDistributions(
+      applyDixonColesCorrection(globalFtDistribution,rates.home,rates.away,dixonColes.rho),
+      applyDixonColesCorrection(sameClassFtDistribution,rates.home,rates.away,dixonColes.rho),
+      scoreClassShare
+    ),ensemble)
+    :null;
 
   const topFt = ftDistribution.slice(0, 5);
   const topHt = htDistribution.slice(0, 5);
@@ -1677,6 +1810,10 @@ function learnPredict(odds, rawOdds = null, asOf = null) {
     calibrationRawTemperature:calibration.rawTemperature,
     marketProbabilities:odds,
     knnProbabilities:multiK.probabilities,
+    logisticProbabilities,
+    boostedProbabilities,
+    dixonColes,
+    dixonColesDistribution,
 
     method:"De-vigged 1X2 market + online temperature calibration; outcome-aligned Poisson and odds-neighbor score distribution",
 
