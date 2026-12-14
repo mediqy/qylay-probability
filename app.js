@@ -442,3 +442,828 @@ $("refreshBtn").addEventListener("click",loadData);
 $("patternSearchBtn").addEventListener("click",()=>{const vals=["patternHome","patternDraw","patternAway"].map(id=>Number($(id).value));if(vals.some(v=>!Number.isFinite(v)||v<=1))return notify("Masukkan ketiga odds lebih besar dari 1.00.");renderPatternForOdds(vals);});
 showApp();
 $("exportBtn").addEventListener("click",()=>{const cols=["id","createdAt","matchDate","homeTeam","awayTeam","oddHome","oddDraw","oddAway","predHtHome","predHtAway","predFtHome","predFtAway","actualHtHome","actualHtAway","actualFtHome","actualFtAway","status"];const csv=[cols.join(","),...records.map(r=>cols.map(k=>`"${String(r[k]??"").replace(/"/g,'""')}"`).join(","))].join("\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}));a.download="q-lay-dataset.csv";a.click();URL.revokeObjectURL(a.href);});
+
+/* ============================================================
+   Q-LAY PROBABILITY — DATA-DRIVEN LEARNING ENGINE
+   Version: 3.0
+   Scope:
+   - Historical validated data
+   - Three additional seed records for learning only
+   - No insertion into prediction reports or All Dataset
+   - Adaptive KNN + Boosted Trees + Empirical Score Learning
+   - No fixed Home/Away/Favorite preference
+   ============================================================ */
+
+const QLAY_LEARNING_VERSION = "3.0";
+
+/*
+ * Supplemental learning records.
+ * These records are deliberately NOT inserted into `records`.
+ * Therefore they do not appear in prediction reports or All Dataset.
+ */
+const QLAY_SEED_LEARNING = [
+  {
+    id: "QLAY-LEARN-20261214-001",
+    matchDate: "2026-12-14",
+    homeTeam: "KV Mechelen",
+    awayTeam: "Union Saint-Gilloise",
+    oddHome: 6.68,
+    oddDraw: 4.48,
+    oddAway: 1.39,
+    actualFtHome: 0,
+    actualFtAway: 4,
+    status: "validated"
+  },
+  {
+    id: "QLAY-LEARN-20261214-002",
+    matchDate: "2026-12-14",
+    homeTeam: "Club Brugge",
+    awayTeam: "KVC Westerlo",
+    oddHome: 1.15,
+    oddDraw: 7.68,
+    oddAway: 10.98,
+    actualFtHome: 2,
+    actualFtAway: 1,
+    status: "validated"
+  },
+  {
+    id: "QLAY-LEARN-20261214-003",
+    matchDate: "2026-12-14",
+    homeTeam: "Real Valladolid",
+    awayTeam: "Tenerife",
+    oddHome: 1.80,
+    oddDraw: 3.43,
+    oddAway: 4.13,
+    actualFtHome: 2,
+    actualFtAway: 1,
+    status: "validated"
+  }
+];
+
+
+/* ============================================================
+   1. DATA VALIDATION
+   ============================================================ */
+
+function qlayHasValidOdds(r) {
+  const odds = oddsRawTriplet(r);
+
+  return odds.length === 3 &&
+    odds.every(v =>
+      Number.isFinite(v) &&
+      v > 1 &&
+      v < 1000
+    );
+}
+
+function qlayHasActualResult(r) {
+  return String(r.status || "").toLowerCase() === "validated" &&
+    validScorePair(r.actualFtHome, r.actualFtAway);
+}
+
+function qlayLearningRecords() {
+  const combined = [
+    ...records,
+    ...QLAY_SEED_LEARNING
+  ];
+
+  const eligible = combined.filter(r =>
+    qlayHasActualResult(r) &&
+    qlayHasValidOdds(r)
+  );
+
+  return uniqueByFixture(eligible);
+}
+
+
+/*
+ * Override original learning source.
+ * All eligible validated records are used.
+ */
+function learningSampleRecords() {
+  return qlayLearningRecords();
+}
+
+function oddsSampleRecords() {
+  return qlayLearningRecords();
+}
+
+
+/* ============================================================
+   2. BETTER ODDS FEATURES
+   ============================================================ */
+
+function oddsFeatures(r) {
+  const raw = oddsRawTriplet(r);
+
+  if (
+    raw.length !== 3 ||
+    raw.some(v => !Number.isFinite(v) || v <= 1 || v >= 1000)
+  ) {
+    return [];
+  }
+
+  const inverse = raw.map(v => 1 / v);
+  const sum = inverse.reduce((a, b) => a + b, 0);
+
+  if (!sum || !Number.isFinite(sum)) return [];
+
+  return inverse.map(v => v / sum);
+}
+
+
+/*
+ * Additional market structure features.
+ * The model does not automatically favor Home or Away.
+ */
+function qlayAdvancedFeatures(odds) {
+  const [h, d, a] = odds;
+
+  const sorted = [...odds].sort((x, y) => y - x);
+
+  return [
+    h,
+    d,
+    a,
+
+    h - a,
+    h - d,
+    d - a,
+
+    Math.max(...odds),
+    Math.min(...odds),
+
+    sorted[0] - sorted[1],
+    sorted[1] - sorted[2],
+
+    Math.abs(h - a),
+    Math.abs(h - d),
+    Math.abs(d - a),
+
+    h / Math.max(a, 0.0001),
+    d / Math.max(Math.max(h, a), 0.0001)
+  ];
+}
+
+
+/* ============================================================
+   3. ADAPTIVE HISTORICAL WEIGHTING
+   ============================================================ */
+
+function qlayHistoricalWeight(distanceValue, bandwidth = 0.20) {
+  const d = Math.max(0, Number(distanceValue) || 0);
+
+  return Math.exp(
+    -(d * d) / (2 * bandwidth * bandwidth)
+  ) + 0.000001;
+}
+
+function qlayAllNeighbors(targetOdds, training) {
+  return training
+    .map(r => ({
+      r,
+      d: distance(targetOdds, oddsFeatures(r))
+    }))
+    .filter(x => Number.isFinite(x.d))
+    .sort((a, b) => a.d - b.d);
+}
+
+
+/*
+ * All historical observations contribute.
+ * Nearby matches receive greater weight.
+ * No fixed outcome preference.
+ */
+function qlayWeightedOutcome(neighbors) {
+  const counts = [0, 0, 0];
+  let total = 0;
+
+  const bandwidth = Math.max(
+    0.035,
+    Math.min(
+      0.30,
+      neighbors.length
+        ? neighbors[Math.min(9, neighbors.length - 1)].d + 0.035
+        : 0.20
+    )
+  );
+
+  neighbors.forEach(({ r, d }) => {
+    const w = qlayHistoricalWeight(d, bandwidth);
+
+    counts[outcomeIndex(r)] += w;
+    total += w;
+  });
+
+  if (!total) return {
+    probabilities: [1 / 3, 1 / 3, 1 / 3],
+    sample: 0
+  };
+
+  /*
+   * Small symmetric smoothing prevents zero probabilities.
+   * No Home, Draw or Away prior advantage.
+   */
+  const smoothing = Math.max(0.15, total * 0.025);
+
+  const adjusted = counts.map(v => v + smoothing);
+  const sum = adjusted.reduce((a, b) => a + b, 0);
+
+  return {
+    probabilities: adjusted.map(v => v / sum),
+    sample: neighbors.length,
+    bandwidth
+  };
+}
+
+
+/* ============================================================
+   4. LEARN ACTUAL SCORE DISTRIBUTION
+   ============================================================ */
+
+function qlayEmpiricalScores(neighbors, period = "ft") {
+  const counts = new Map();
+
+  let total = 0;
+
+  const bandwidth = Math.max(
+    0.035,
+    Math.min(
+      0.30,
+      neighbors.length
+        ? neighbors[Math.min(9, neighbors.length - 1)].d + 0.035
+        : 0.20
+    )
+  );
+
+  neighbors.forEach(({ r, d }) => {
+    const home = period === "ht"
+      ? r.actualHtHome
+      : r.actualFtHome;
+
+    const away = period === "ht"
+      ? r.actualHtAway
+      : r.actualFtAway;
+
+    if (!validScorePair(home, away)) return;
+
+    const h = Number(home);
+    const a = Number(away);
+
+    const weight = qlayHistoricalWeight(d, bandwidth);
+
+    const key = `${h}-${a}`;
+
+    counts.set(
+      key,
+      (counts.get(key) || 0) + weight
+    );
+
+    total += weight;
+  });
+
+  return { counts, total };
+}
+
+
+/*
+ * Merge the empirical historical score distribution
+ * with a statistical Poisson distribution.
+ *
+ * Empirical influence increases as historical samples grow.
+ */
+function qlayScoreDistribution(poissonRows, empirical, sampleCount) {
+  if (!empirical.total) return poissonRows;
+
+  const empiricalStrength = Math.min(
+    0.85,
+    sampleCount / (sampleCount + 12)
+  );
+
+  const base = new Map(
+    poissonRows.map(x => [
+      `${x.home}-${x.away}`,
+      x.p
+    ])
+  );
+
+  const keys = new Set([
+    ...base.keys(),
+    ...empirical.counts.keys()
+  ]);
+
+  const output = [];
+
+  keys.forEach(key => {
+    const [home, away] = key.split("-").map(Number);
+
+    const pBase = base.get(key) || 0;
+
+    const pHistorical =
+      (empirical.counts.get(key) || 0) /
+      empirical.total;
+
+    const p =
+      pBase * (1 - empiricalStrength) +
+      pHistorical * empiricalStrength;
+
+    output.push({ home, away, p });
+  });
+
+  const sum = output.reduce((s, x) => s + x.p, 0) || 1;
+
+  output.forEach(x => x.p /= sum);
+
+  return output.sort((a, b) => b.p - a.p);
+}
+
+
+/* ============================================================
+   5. LEARN GOAL RATES FROM HISTORICAL DATA
+   ============================================================ */
+
+function qlayLearnGoalRates(neighbors, marketOdds) {
+  const implied = fitGoalRates(marketOdds);
+
+  let homeSum = 0;
+  let awaySum = 0;
+  let weightSum = 0;
+
+  neighbors.forEach(({ r, d }) => {
+    if (!validScorePair(r.actualFtHome, r.actualFtAway)) return;
+
+    const weight = qlayHistoricalWeight(d, 0.24);
+
+    homeSum += Number(r.actualFtHome) * weight;
+    awaySum += Number(r.actualFtAway) * weight;
+
+    weightSum += weight;
+  });
+
+  if (!weightSum) return implied;
+
+  const empiricalHome = homeSum / weightSum;
+  const empiricalAway = awaySum / weightSum;
+
+  /*
+   * Historical evidence controls the blend.
+   * The market is not permanently dominant.
+   */
+  const strength = Math.min(
+    0.88,
+    neighbors.length / (neighbors.length + 8)
+  );
+
+  return {
+    home: Math.max(
+      0.10,
+      Math.min(
+        6,
+        implied.home * (1 - strength) +
+        empiricalHome * strength
+      )
+    ),
+
+    away: Math.max(
+      0.10,
+      Math.min(
+        6,
+        implied.away * (1 - strength) +
+        empiricalAway * strength
+      )
+    )
+  };
+}
+
+
+/* ============================================================
+   6. IMPROVED WALK-FORWARD BACKTEST
+   ============================================================ */
+
+function qlayWalkForwardBacktest(training) {
+  const usable = training
+    .filter(r =>
+      qlayHasValidOdds(r) &&
+      validScorePair(r.actualFtHome, r.actualFtAway)
+    )
+    .sort((a, b) =>
+      String(a.matchDate || "").localeCompare(
+        String(b.matchDate || "")
+      )
+    );
+
+  const metrics = KNN_K_VALUES.map(k => ({
+    k,
+    brier: 0,
+    logLoss: 0,
+    accuracy: 0,
+    n: 0
+  }));
+
+  const start = Math.max(5, usable.length - 150);
+
+  for (let i = start; i < usable.length; i++) {
+    const target = usable[i];
+
+    const targetDate = String(target.matchDate || "");
+
+    /*
+     * Only historical observations strictly before target.
+     * Prevents future data leakage.
+     */
+    const pool = usable.filter(r =>
+      r !== target &&
+      String(r.matchDate || "") < targetDate
+    );
+
+    if (pool.length < 5) continue;
+
+    const targetOdds = oddsFeatures(target);
+
+    const neighbors = qlayAllNeighbors(
+      targetOdds,
+      pool
+    );
+
+    const actual = outcomeIndex(target);
+
+    metrics.forEach(metric => {
+      const k = Math.min(metric.k, neighbors.length);
+
+      const selected = neighbors.slice(0, k);
+
+      const result = qlayWeightedOutcome(selected);
+      const p = result.probabilities;
+
+      metric.brier += p.reduce(
+        (sum, v, j) =>
+          sum + Math.pow(v - (j === actual ? 1 : 0), 2),
+        0
+      );
+
+      metric.logLoss -= Math.log(
+        Math.max(0.0000001, p[actual])
+      );
+
+      if (p.indexOf(Math.max(...p)) === actual) {
+        metric.accuracy++;
+      }
+
+      metric.n++;
+    });
+  }
+
+  metrics.forEach(m => {
+    if (m.n) {
+      m.brier /= m.n;
+      m.logLoss /= m.n;
+      m.accuracy /= m.n;
+    } else {
+      m.brier = 1;
+      m.logLoss = 1.1;
+      m.accuracy = 0;
+    }
+  });
+
+  const available = metrics.filter(m => m.n > 0);
+
+  const best = [...available]
+    .sort((a, b) => a.brier - b.brier);
+
+  const weights = metrics.map(m => {
+    if (!m.n) return 0;
+
+    return 1 / Math.max(0.01, m.brier);
+  });
+
+  const sum = weights.reduce((a, b) => a + b, 0);
+
+  return {
+    metrics,
+    weights: sum
+      ? weights.map(w => w / sum)
+      : weights.map(() => 1 / weights.length),
+
+    sample: metrics.reduce(
+      (max, m) => Math.max(max, m.n),
+      0
+    ),
+
+    bestK: best.slice(0, 3).map(x => x.k)
+  };
+}
+
+
+/* ============================================================
+   7. FINAL LEARNING ENGINE
+   ============================================================ */
+
+function learnPredict(odds) {
+  const training = learningSampleRecords();
+
+  if (!Array.isArray(odds) ||
+      odds.length !== 3 ||
+      odds.some(v => !Number.isFinite(v) || v <= 0)) {
+    throw new Error("Fitur odds prediksi tidak valid.");
+  }
+
+  /*
+   * Every eligible historical record is loaded.
+   */
+  const neighbors = qlayAllNeighbors(
+    odds,
+    training
+  );
+
+  /*
+   * 1X2: weighted historical outcome learning.
+   */
+  const historical = qlayWeightedOutcome(neighbors);
+
+  /*
+   * KNN adaptive backtesting.
+   */
+  const backtest = qlayWalkForwardBacktest(training);
+
+  const multiK = multiKnnPrediction(
+    odds,
+    training,
+    backtest
+  );
+
+  /*
+   * Boosted trees learn the outcome relationships.
+   */
+  const boostModel = fitBoostedStumps(training);
+
+  const boostProbability =
+    predictBoosted(boostModel, odds) || odds;
+
+  /*
+   * Dynamic ensemble.
+   * Historical outcome is the main data-driven signal.
+   */
+  let ensemble = [0, 0, 0];
+
+  const sampleStrength =
+    Math.min(0.82, training.length / (training.length + 15));
+
+  const components = [
+    {
+      p: historical.probabilities,
+      w: 0.48 * sampleStrength
+    },
+    {
+      p: multiK.probabilities,
+      w: 0.32 * sampleStrength
+    },
+    {
+      p: boostProbability,
+      w: 0.20 * sampleStrength
+    },
+    {
+      p: odds,
+      w: 1 - sampleStrength
+    }
+  ];
+
+  const totalWeight = components.reduce(
+    (s, x) => s + x.w,
+    0
+  ) || 1;
+
+  components.forEach(component => {
+    component.p.forEach((v, i) => {
+      ensemble[i] +=
+        v * component.w / totalWeight;
+    });
+  });
+
+  const ensembleSum = ensemble.reduce(
+    (a, b) => a + b,
+    0
+  ) || 1;
+
+  ensemble = ensemble.map(v => v / ensembleSum);
+
+  /*
+   * Score-rate learning.
+   */
+  const rates = qlayLearnGoalRates(
+    neighbors,
+    odds
+  );
+
+  const poissonFt = scoreMatrix(
+    rates.home,
+    rates.away
+  );
+
+  const poissonHt = scoreMatrix(
+    rates.home * 0.44,
+    rates.away * 0.44,
+    8
+  );
+
+  /*
+   * All historical score records contribute to the
+   * empirical distribution, not just the first 25.
+   */
+  const ftEmpirical = qlayEmpiricalScores(
+    neighbors,
+    "ft"
+  );
+
+  const htEmpirical = qlayEmpiricalScores(
+    neighbors,
+    "ht"
+  );
+
+  const ftDistribution = qlayScoreDistribution(
+    poissonFt,
+    ftEmpirical,
+    training.length
+  );
+
+  const htDistribution = qlayScoreDistribution(
+    poissonHt,
+    htEmpirical,
+    training.length
+  );
+
+  const topFt = ftDistribution.slice(0, 5);
+  const topHt = htDistribution.slice(0, 5);
+
+  const bestFt = topFt[0];
+
+  /*
+   * Confidence measures evidence and agreement.
+   * It is NOT a guaranteed accuracy percentage.
+   */
+  const entropy = ensemble.reduce(
+    (s, v) => s + (
+      v > 0 ? -v * Math.log(v) : 0
+    ),
+    0
+  ) / Math.log(3);
+
+  const dataSupport = Math.min(
+    1,
+    training.length / 100
+  );
+
+  const nearestDistance = neighbors.length
+    ? neighbors[0].d
+    : 1;
+
+  const neighborQuality = Math.max(
+    0,
+    Math.exp(-nearestDistance * 2)
+  );
+
+  const confidence = Math.round(
+    100 * (
+      0.40 * dataSupport +
+      0.30 * neighborQuality +
+      0.30 * (1 - entropy)
+    )
+  );
+
+  return {
+    oneXtwo: ensemble,
+
+    ht: topHt,
+    ft: topFt,
+    bestFt,
+
+    ftDistribution,
+    htDistribution,
+
+    confidence,
+
+    neighbors: Math.min(25, neighbors.length),
+
+    neighborMatches: neighbors.slice(0, 25),
+
+    allNeighborMatches: neighbors,
+
+    knnPerK: multiK.perK,
+    knnKValues: multiK.kValues,
+    knnBacktest: backtest,
+
+    temperature: 1,
+
+    method:
+      "Q-Lay Adaptive Historical Learning v3.0 + Multi-K KNN + Boosted Trees + Empirical Score Distribution",
+
+    learningSamples: training.length,
+
+    learningVersion: QLAY_LEARNING_VERSION,
+
+    goalRates: rates
+  };
+}
+
+
+/* ============================================================
+   8. LEARNING PAGE
+   ============================================================ */
+
+function renderLearning() {
+  const sample = learningSampleRecords();
+
+  const validated = records.filter(
+    r => r.status === "validated"
+  );
+
+  const seeds = QLAY_SEED_LEARNING.length;
+
+  $("learnTotal").textContent = records.length;
+
+  $("learnValidated").textContent = validated.length;
+
+  $("learnEligible").textContent = sample.length;
+
+  $("learnExcluded").textContent =
+    Math.max(0, validated.length -
+      records.filter(r =>
+        qlayHasActualResult(r) &&
+        qlayHasValidOdds(r)
+      ).length
+    );
+
+  $("learningRows").innerHTML = sample.length
+    ? sample.map(r => {
+        const supplemental =
+          String(r.id || "").startsWith("QLAY-LEARN-");
+
+        return `
+          <tr>
+            <td>${fmtDate(r.matchDate)}</td>
+            <td>
+              ${matchName(r)}
+              ${supplemental
+                ? '<span class="badge bg-info ms-1">Learning Seed</span>'
+                : ''}
+            </td>
+            <td>${formatOdds(r)}</td>
+            <td>${score(
+              r.actualFtHome,
+              r.actualFtAway
+            )}</td>
+            <td>${statusBadge(r)}</td>
+          </tr>
+        `;
+      }).join("")
+    : `
+      <tr>
+        <td colspan="5" class="empty-state">
+          Belum ada data pembelajaran.
+        </td>
+      </tr>
+    `;
+}
+
+
+/* ============================================================
+   9. UPDATE MODEL STATUS
+   ============================================================ */
+
+async function loadData() {
+  try {
+    const res = await callApi("list");
+
+    records = (res.records || []).map(normalizeRecord);
+
+    const samples = learningSampleRecords();
+
+    $("modelStatus").textContent =
+      `${samples.length} data pembelajaran`;
+
+    $("modelStatus")
+      .parentElement
+      .querySelector(".status-dot")
+      .style.background = "#50c58a";
+
+    renderAll();
+
+  } catch (e) {
+    $("modelStatus").textContent = "Belum terhubung";
+
+    notify(e.message);
+  }
+}
+
+
+/* ============================================================
+   10. PREDICTION SNAPSHOT VERSION
+   ============================================================ */
+
+console.info(
+  "Q-Lay Learning Engine initialized:",
+  QLAY_LEARNING_VERSION
+);
+console.info(
+  "Supplemental learning samples:",
+  QLAY_SEED_LEARNING.length
+);
