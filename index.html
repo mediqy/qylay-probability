@@ -122,7 +122,8 @@
           <p class="small text-secondary mb-0 mt-3">GitHub Pages hanya meng-host frontend statis; browser tetap meminta data terbaru dari Google Spreadsheet melalui API Apps Script. Dataset tidak disalin/offline ke GitHub. Semua diagram memakai arsip prediksi dan hasil tervalidasi; metode aktif yang output mandirinya tidak disimpan tidak dapat dibandingkan terpisah.</p>
         </div>
         <div class="stats-grid compact">
-          <div class="stat-card"><span>Akurasi Skor FT</span><strong id="perfScore">—</strong></div>
+          <div class="stat-card"><span>Akurasi Skor FT Tepat</span><strong id="perfScore">—</strong></div>
+          <div class="stat-card"><span>Akurasi Skor HT Tepat</span><strong id="perfHtScore">—</strong></div>
           <div class="stat-card"><span>Akurasi Win 1X2</span><strong id="perfWin">—</strong></div>
           <div class="stat-card"><span>Akurasi Keseluruhan</span><strong id="perfOverall">—</strong></div>
           <div class="stat-card"><span>Sampel skor FT</span><strong id="perfSample">0</strong></div>
@@ -131,6 +132,7 @@
           <div class="stat-card"><span>Total prediksi</span><strong id="perfTotal">0</strong></div>
           <div class="stat-card"><span>Belum tervalidasi</span><strong id="perfPending">0</strong></div>
           <div class="stat-card"><span>Akurasi Over/Under 2.50</span><strong id="perfOuAccuracy">—</strong></div>
+          <div class="stat-card"><span>Akurasi Handicap</span><strong id="perfHdpAccuracy">—</strong></div>
           <div class="stat-card"><span>Akurasi Asian Total</span><strong id="perfAsianAccuracy">—</strong></div>
         </div>
         <div class="stats-grid compact">
@@ -141,7 +143,8 @@
           <div class="stat-card"><span>Kalah penuh</span><strong id="perfLoss">0</strong></div>
           <div class="stat-card"><span>Validasi tersedia</span><strong id="perfValidated">0</strong></div>
         </div>
-        <p class="small text-secondary">Counter settlement dihitung pada setiap garis Asian Total (7 garis) untuk prediksi tervalidasi yang memiliki snapshot. Akurasi O/U memakai garis 2.50; akurasi Asian Total membandingkan kategori settlement paling mungkin pada masing-masing garis.</p>
+        <p class="small text-secondary">Akurasi 1X2, O/U 2.50, handicap, skor HT tepat, dan skor FT tepat dihitung terpisah memakai sampel valid untuk tiap metrik. Handicap memakai garis dan sisi rekomendasi snapshot; hasil push tidak masuk denominator. Overall adalah rata-rata berbobot 40% 1X2, 15% O/U, 15% handicap, 15% HT tepat, 15% FT tepat; bobot dinormalisasi bila suatu metrik belum memiliki sampel.</p>
+        <p class="small text-secondary">Counter settlement Asian Total tetap membandingkan kategori settlement paling mungkin di setiap garis yang tersimpan.</p>
         <div class="perf-chart-grid">
           <section class="panel perf-chart-panel perf-chart-wide"><div class="panel-heading"><div><span class="eyebrow">PROGRES BERDASARKAN WAKTU</span><h4>Akurasi prediksi dari waktu ke waktu</h4></div></div><div id="perfTrendChart"></div><p class="small text-secondary mb-0">FT tepat berarti skor Home dan Away sama persis. Periode dengan sampel di bawah ambang filter tidak ditampilkan.</p></section>
           <section class="panel perf-chart-panel perf-chart-wide"><div class="panel-heading"><div><span class="eyebrow">PERBANDINGAN YANG BISA DIBUKTIKAN</span><h4>Odds pasar vs calibration online dan KNN</h4></div></div><div id="perfComparisonChart"></div><div class="table-responsive mt-3"><table class="table"><thead><tr><th>Peringkat</th><th>Output tersimpan</th><th>Sampel berpasangan</th><th>Akurasi 1X2</th><th>Brier</th><th>Log Loss</th></tr></thead><tbody id="perfComparisonRows"></tbody></table></div><p class="small text-secondary mb-0" id="perfBenchmarkCoverage">Benchmark memisahkan versi model; hasil adalah evaluasi arsip, bukan bukti bahwa satu metode menyebabkan peningkatan akurasi.</p></section>
@@ -156,7 +159,7 @@
         <div class="panel">
           <div class="panel-heading"><div><span class="eyebrow">1X2 PERFORMANCE</span><h4>Rincian hasil prediksi</h4></div></div>
           <div class="table-responsive"><table class="table"><thead><tr><th>Jenis hasil aktual</th><th>Jumlah sampel</th><th>Prediksi benar</th><th>Akurasi</th></tr></thead><tbody id="perfOutcomeRows"></tbody></table></div>
-          <p class="small text-secondary mb-0">1X2 adalah hasil utama dan hanya dihitung dari probabilitas 1X2 tersimpan. Skor tepat adalah metrik bonus dan mensyaratkan skor Home serta Away sama persis. Akurasi keseluruhan = 80% akurasi 1X2 + 20% akurasi skor tepat, pada sampel yang memiliki kedua arsip. Akurasi O/U memakai garis 2.50; akurasi Asian Total membandingkan kategori settlement paling mungkin pada seluruh 7 garis.</p>
+          <p class="small text-secondary mb-0">Akurasi 1X2, O/U 2.50, handicap, skor HT tepat, dan skor FT tepat memakai sampel valid masing-masing. Akurasi keseluruhan adalah rata-rata berbobot 40% 1X2, 15% O/U, 15% handicap, 15% HT tepat, dan 15% FT tepat; bobot dinormalisasi bila suatu metrik belum memiliki sampel. Akurasi Asian Total dilaporkan terpisah sebagai kecocokan kategori settlement paling mungkin pada garis yang tersimpan.</p>
         </div>
         <div class="panel mt-3">
           <div class="panel-heading"><div><span class="eyebrow">PERIOD EVALUATION</span><h4>Evaluasi bulanan</h4></div></div>
@@ -164,22 +167,21 @@
         </div>
         <div class="panel mt-3">
           <div class="panel-heading"><div><span class="eyebrow">AUDIT METODE</span><h4>Status implementasi dan bukti evaluasi</h4></div></div>
-          <div class="table-responsive"><table class="table"><thead><tr><th>Metode</th><th>Status</th><th>Bukti implementasi</th><th>Metrik aktual</th></tr></thead><tbody id="methodAuditRows"></tbody></table></div>
+          <div class="table-responsive"><table class="table"><thead><tr><th>Metode</th><th>Status</th><th>Minimum data agar aktif</th><th>Bukti implementasi</th><th>Metrik aktual</th></tr></thead><tbody id="methodAuditRows"></tbody></table></div>
           <p class="small text-secondary mb-0">Benchmark versi baru membandingkan baseline odds, calibration online, dan KNN secara terpisah. Prediksi lama tidak digabung dengan versi baru; metode yang tidak menjadi bagian dari pipeline aktif tidak ditampilkan sebagai model yang berkontribusi.</p>
         </div>
       </section>
 
       <section class="page" id="page-odds-pattern">
-        <div class="page-intro"><div><h3>Odds Pattern Analyzer</h3><p>Cari hingga 25 pertandingan tervalidasi dengan probabilitas pasar 1X2 paling mirip, lalu lihat pola hasil historisnya.</p></div><span class="soft-tag">KNN neighbors</span></div>
+        <div class="page-intro"><div><h3>OddsTree</h3><p>Telusuri kecenderungan hasil dari satu jenis odds saja: Home, Draw, atau Away. Hanya pertandingan tervalidasi yang dipakai.</p></div><span class="soft-tag">Validated odds tree</span></div>
         <div class="panel">
           <div class="row g-3 align-items-end">
-            <div class="col-md-4"><label class="form-label">Odds Home (1)</label><input class="form-control" id="patternHome" type="number" min="1.01" step="0.01" placeholder="1.35"></div>
-            <div class="col-md-4"><label class="form-label">Odds Draw (X)</label><input class="form-control" id="patternDraw" type="number" min="1.01" step="0.01" placeholder="4.80"></div>
-            <div class="col-md-4"><label class="form-label">Odds Away (2)</label><input class="form-control" id="patternAway" type="number" min="1.01" step="0.01" placeholder="8.50"></div>
-            <div class="col-12"><button class="btn btn-primary" id="patternSearchBtn"><i class="bi bi-search"></i> Analisis pola odds</button></div>
+            <div class="col-md-4"><label class="form-label" for="patternSide">Jenis odds</label><select class="form-select" id="patternSide"><option value="home">Odds Home Win (1)</option><option value="draw">Odds Draw (X)</option><option value="away">Odds Away Win (2)</option></select></div>
+            <div class="col-md-4"><label class="form-label" for="patternOddsValue">Nilai odds</label><input class="form-control" id="patternOddsValue" type="number" min="1.01" step="0.01" placeholder="2.04"></div>
+            <div class="col-md-4"><button class="btn btn-primary" id="patternSearchBtn"><i class="bi bi-search"></i> Cari di OddsTree</button></div>
           </div>
         </div>
-        <div id="patternOutput" class="panel mt-3"><div class="empty-state">Masukkan odds untuk melihat maksimal 25 pertandingan historis yang paling mirip.</div></div>
+        <div id="patternOutput" class="panel mt-3"><div class="empty-state">Pilih jenis odds dan masukkan nilainya untuk melihat lima record tervalidasi terdekat.</div></div>
       </section>
 
       <section class="page" id="page-quality">
