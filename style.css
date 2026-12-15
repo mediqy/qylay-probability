@@ -92,3 +92,67 @@
 .best-k-tag{display:inline-block;margin-left:4px;border-radius:12px;padding:3px 6px;background:#e8f7ef;color:#258553;font-size:8px;white-space:nowrap}
 @media(max-width:800px){.perf-chart-grid{grid-template-columns:1fr}.perf-chart-wide{grid-column:auto}}
 @media(max-width:500px){.perf-chart-panel{padding:13px}.metric-bar-row{grid-template-columns:105px minmax(40px,1fr) 44px;gap:6px}.error-bar-chart{gap:2px}.error-bar-item span{font-size:7px}.error-summary{gap:8px}}
+
+.panel{box-shadow:0 8px 26px rgba(20,43,74,.035)}
+.method-readiness-panel{margin:18px 0}
+.method-readiness-panel .panel-heading{gap:12px;flex-wrap:wrap}
+.method-readiness-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.readiness-card{min-width:0;padding:15px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(145deg,#fff,#f8faff)}
+.readiness-card.is-ready{border-color:#d6eee2;background:linear-gradient(145deg,#fff,#f4fbf7)}
+.readiness-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.readiness-card-head h5{margin:0;font:800 13px Manrope}
+.readiness-count{display:block;margin:12px 0 8px;font:800 20px Manrope;color:var(--ink)}
+.readiness-progress{height:6px;overflow:hidden;border-radius:10px;background:#edf1f7}
+.readiness-progress i{display:block;height:100%;border-radius:inherit;background:#d7a940;transition:width .2s ease}
+.is-ready .readiness-progress i{background:#35a875}
+.readiness-card p{min-height:30px;margin:9px 0 5px;color:#718096;font-size:10px;line-height:1.5}
+.readiness-card>small{color:#8a98aa;font-size:9px}
+.method-status.ready{background:#e8f7ef;color:#258553}
+.table-responsive{overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+@media(max-width:700px){
+ .method-readiness-grid{grid-template-columns:1fr}
+ .readiness-card{padding:13px}
+ .readiness-card p{min-height:0}
+ .method-readiness-panel .soft-tag{white-space:normal}
+ .perf-filter-panel .panel-heading{align-items:flex-start}
+ .perf-chart-grid{gap:11px}
+}
+@media(max-width:500px){
+ .main-area{padding-right:12px;padding-left:12px}
+ .page-intro{flex-wrap:wrap}
+ .page-intro>.soft-tag{align-self:flex-start}
+ .method-readiness-panel{padding:13px}
+ .readiness-count{font-size:18px}
+ .metric-bar-row{grid-template-columns:minmax(90px,105px) minmax(35px,1fr) 42px}
+}
+.match-flow-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:12px 0}
+.match-flow-step{min-width:0;padding:12px;border:1px solid #e6ebf3;border-radius:10px;background:#fbfcfe}
+.match-flow-step>span{display:block;color:#8291a5;font-size:9px;font-weight:800;letter-spacing:.7px}
+.match-flow-step>b{display:block;margin:6px 0;font:800 19px Manrope;color:#23436d}
+.match-flow-step>p{margin:0;color:#718096;font-size:10px;line-height:1.55}
+.match-flow-markets{display:flex;flex-wrap:wrap;gap:8px}
+.match-flow-markets>span{display:inline-flex;align-items:center;gap:6px;padding:8px 10px;border-radius:8px;background:#f2f6fd;color:#5a6d86;font-size:10px}
+.match-flow-markets>span b{color:#23436d;font:800 12px Manrope}
+@media(max-width:700px){.match-flow-grid{grid-template-columns:1fr}.match-flow-step>p{font-size:11px}}
+.metric-detail{display:block;margin-top:5px;color:#8290a3;font-size:9px;font-weight:600;line-height:1.35}
+.accuracy-details-panel{margin:18px 0}
+.accuracy-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.accuracy-detail-card{min-width:0;padding:13px;border:1px solid var(--line);border-radius:11px;background:#fff}
+.accuracy-detail-card:nth-child(n+3){grid-column:1/-1}
+.accuracy-detail-card h5{margin:0 0 9px;color:#314761;font:800 12px Manrope}
+.accuracy-detail-card .table{margin:0;font-size:10px}
+.accuracy-detail-card .table th,.accuracy-detail-card .table td{padding:7px 8px;white-space:nowrap}
+.odds-similarity-controls{display:grid;grid-template-columns:repeat(4,minmax(105px,1fr)) auto;gap:10px;align-items:end}
+.odds-similarity-controls label{min-width:0}
+.odds-similarity-controls label>span{display:block;margin-bottom:5px;color:#697a91;font-size:10px;font-weight:700}
+.odds-similarity-controls .form-control,.odds-similarity-controls .form-select{font-size:11px}
+.odds-similarity-controls .btn{white-space:nowrap}
+.similarity-summary{padding:11px 13px;border:1px solid #dfe8f4;border-radius:9px;background:#f7faff;color:#50627a;font-size:11px}
+.similarity-summary b{color:#23436d;font:800 17px Manrope}
+.similarity-outcome-grid{margin-top:12px}
+.similarity-facts{display:flex;flex-wrap:wrap;gap:9px;margin-top:10px}
+.similarity-facts>span{padding:9px 11px;border-radius:8px;background:#f5f7fb;color:#728198;font-size:10px}
+.similarity-facts b{display:block;margin-top:4px;color:#304763;font-size:12px}
+@media(max-width:900px){.odds-similarity-controls{grid-template-columns:repeat(2,minmax(0,1fr))}.odds-similarity-controls .btn{min-height:38px}}
+@media(max-width:700px){.accuracy-detail-grid{grid-template-columns:1fr}.accuracy-detail-card:nth-child(n+3){grid-column:auto}.accuracy-details-panel{padding:13px}.similarity-summary{line-height:1.7}}
+@media(max-width:500px){.odds-similarity-controls{grid-template-columns:1fr 1fr}.odds-similarity-controls .btn{grid-column:1/-1}.similarity-facts{gap:6px}.similarity-facts>span{flex:1 1 43%}}
