@@ -358,6 +358,28 @@ function renderPredictedScoreAnalysis(pred){
   :`Over ${overLine.toFixed(1)} <b>${pct(overProbability)}</b> · tepat ${likelyTotal.goals} gol <b>${pct(exactTotalProbability)}</b> · Under ${underLine.toFixed(1)} <b>${pct(underProbability)}</b>`):"Distribusi total gol tidak tersedia.";
  return `<div class="score-prob-section"><span class="eyebrow">KESIMPULAN MODEL FT</span><h6>Hasil, skor, handicap, dan garis gol</h6><p class="mb-1">Hasil 1X2 teratas: <b>${topOutcome}</b> (${pct(Math.max(...homeDrawAway))}). Skor persis utama <b>${score(home,away)}</b> memiliki peluang ${pct(pred.bestFt.p)}; ini peluang skor persis, bukan peluang 1X2.</p><p class="mb-1">Total paling mungkin: <b>${likelyTotal?.goals??"—"} gol</b> (${pct(exactTotalProbability)} tepat). Rentang garis yang mengapit total tersebut: ${bracket}.</p><p class="mb-1">Margin FT rata-rata model: <b>${expectedMargin>0?"+":""}${expectedMargin.toFixed(2)} gol Home</b> · margin dari skor utama: <b>${home-away>0?"+":""}${home-away}</b>.</p><p class="small text-secondary mb-0">Peluang 1X2 dan distribusi skor dibuat konsisten. Handicap adalah proyeksi margin dari skor; odds/garis handicap bookmaker tidak diberikan sebagai input, jadi bukan evaluasi harga pasar.</p></div>`;
 }
+function renderMatchFlowSummary(pred){
+ const ht=pred.ht[0],ft=pred.bestFt,homeChange=ft.home-ht.home,awayChange=ft.away-ht.away;
+ const htTotal=totalGoals(ht.home,ht.away),ftTotal=totalGoals(ft.home,ft.away);
+ const htOver05=totalSettlementDistribution(pred.htDistribution,.5)?.over.fullWin;
+ const ftOver25=totalSettlementDistribution(pred.ftDistribution,2.5)?.over.fullWin;
+ const ftUnder35=totalSettlementDistribution(pred.ftDistribution,3.5)?.under.fullWin;
+ const formatProbability=value=>value===undefined||value===null?"—":pct(value);
+ const halftimeLeader=ht.home>ht.away?`Home diproyeksikan unggul ${ht.home-ht.away} gol pada HT.`:ht.away>ht.home?`Away diproyeksikan unggul ${ht.away-ht.home} gol pada HT.`:"Skor modal HT menunjukkan kedudukan imbang.";
+ let secondHalfText;
+ if(homeChange<0||awayChange<0){
+  secondHalfText=`Skor modal HT ${score(ht.home,ht.away)} dan FT ${score(ft.home,ft.away)} tidak membentuk urutan skor yang mungkin secara aritmetika.`;
+ }else if(homeChange===0&&awayChange===0){
+  secondHalfText="Skor modal HT dan FT sama; tidak ada gol tambahan tersirat pada pasangan skor utama.";
+ }else if(ht.home>ht.away&&ft.away>ft.home){
+  secondHalfText=`Dalam skenario skor modal, Away menambah ${awayChange} gol dan Home ${homeChange}; kedudukan berbalik menjadi ${score(ft.home,ft.away)}.`;
+ }else if(ht.away>ht.home&&ft.home>ft.away){
+  secondHalfText=`Dalam skenario skor modal, Home menambah ${homeChange} gol dan Away ${awayChange}; kedudukan berbalik menjadi ${score(ft.home,ft.away)}.`;
+ }else{
+  secondHalfText=`Perubahan skor modal setelah HT tersirat: Home +${homeChange}, Away +${awayChange}, menuju ${score(ft.home,ft.away)}.`;
+ }
+ return `<div class="score-prob-section match-flow-summary"><span class="eyebrow">RINGKASAN SKENARIO HT → FT</span><h6>Alur skor yang diproyeksikan</h6><div class="match-flow-grid"><div class="match-flow-step"><span>HALF TIME</span><b>${score(ht.home,ht.away)}</b><p>${esc(halftimeLeader)} Total gol HT ${htTotal}; Over 0.5: <strong>${formatProbability(htOver05)}</strong>.</p></div><div class="match-flow-step"><span>PERUBAHAN SKOR MODAL</span><b>${homeChange<0||awayChange<0?"Tidak konsisten":`Home +${homeChange} · Away +${awayChange}`}</b><p>${esc(secondHalfText)}</p></div><div class="match-flow-step"><span>FULL TIME</span><b>${score(ft.home,ft.away)}</b><p>Total gol FT ${ftTotal}; peluang skor persis ini ${pct(ft.p)}.</p></div></div><div class="match-flow-markets"><span>FT Over 2.5 <b>${formatProbability(ftOver25)}</b></span><span>FT Under 3.5 <b>${formatProbability(ftUnder35)}</b></span></div><p class="small text-secondary mb-0 mt-2">Ini ringkasan deskriptif dari skor modal HT dan FT serta distribusi gol masing-masing. Model tidak menyimpan distribusi gabungan HT–FT, jadi perubahan skor bukan probabilitas comeback atau jalannya gol yang terjamin.</p></div>`;
+}
 function scoreList(items){return `<div class="score-prob-list">${items.map((x,i)=>`<div class="score-prob-row"><span class="rank">${i+1}</span><b>${scoreLabel(x)}</b><span class="prob-track"><i style="width:${Math.max(2,x.p*100)}%"></i></span><strong>${pct(x.p)}</strong></div>`).join("")}</div>`;}
 const TOTAL_LINES=[1.5,1.75,2,2.25,2.5,2.75,3,3.25,3.5,3.75,4,4.25,4.5,4.75,5,5.25,5.5];
 function knnTotalDistribution(neighbors,line){
@@ -385,11 +407,14 @@ function renderOddsNeighborTendencies(neighbors){
 function distance(a,b){return Math.sqrt(a.reduce((s,v,i)=>s+Math.pow(v-b[i],2),0));}
 function renderDiagnosticModels(pred){
  const probabilityRow=(name,values)=>values
-  ?`<p class="mb-1"><b>${name}:</b> Home ${pct(values[0])} · Draw ${pct(values[1])} · Away ${pct(values[2])}</p>`
-  :`<p class="mb-1"><b>${name}:</b> menunggu minimal ${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES} record tervalidasi (saat ini ${pred.learningSamples}).</p>`;
+  ?`<p class="mb-1"><b>${name}:</b> Home ${pct(values[0])} · Draw ${pct(values[1])} · Away ${pct(values[2])} <span class="method-status ready">Siap · ${pred.learningSamples}/${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES} data</span></p>`
+  :`<p class="mb-1"><b>${name}:</b> belum aktif · ${pred.learningSamples}/${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES} data eligible sebelum waktu forecast; kurang ${Math.max(0,DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES-pred.learningSamples)}.</p>`;
+ const dixonMissing=[];
+ if(pred.dixonColes.samples<DIXON_COLES_MIN_SAMPLES)dixonMissing.push(`${DIXON_COLES_MIN_SAMPLES-pred.dixonColes.samples} record`);
+ if(pred.dixonColes.lowScoreSamples<DIXON_COLES_MIN_LOW_SCORES)dixonMissing.push(`${DIXON_COLES_MIN_LOW_SCORES-pred.dixonColes.lowScoreSamples} skor rendah`);
  const dixonColes=pred.dixonColes.active
   ?`<p class="small mb-1"><b>Dixon-Coles:</b> aktif sebagai pembanding · ρ ${pred.dixonColes.rho.toFixed(3)} · ${pred.dixonColes.samples} record tervalidasi, ${pred.dixonColes.lowScoreSamples} skor rendah.</p>${scoreList(pred.dixonColesDistribution.slice(0,5))}`
-  :`<p class="mb-1"><b>Dixon-Coles:</b> menunggu ${DIXON_COLES_MIN_SAMPLES} record tervalidasi dan ${DIXON_COLES_MIN_LOW_SCORES} skor 0-0 sampai 1-1 (saat ini ${pred.dixonColes.samples} record, ${pred.dixonColes.lowScoreSamples} skor rendah).</p>`;
+  :`<p class="mb-1"><b>Dixon-Coles:</b> belum aktif · ${pred.dixonColes.samples}/${DIXON_COLES_MIN_SAMPLES} record dan ${pred.dixonColes.lowScoreSamples}/${DIXON_COLES_MIN_LOW_SCORES} skor 0-0 sampai 1-1; ${dixonMissing.length?`kurang ${dixonMissing.join(" dan ")}.`:"syarat data terpenuhi."}</p>`;
  return `<div class="score-prob-section"><span class="eyebrow">METODE TAMBAHAN · DIAGNOSTIK TERPISAH</span><h6>Perbandingan, bukan campuran prediksi utama</h6>${probabilityRow("Multinomial Logistic Regression",pred.logisticProbabilities)}${probabilityRow("Gradient Boosting (decision stumps)",pred.boostedProbabilities)}${dixonColes}<p class="small text-secondary mb-0">Semua metode memakai data tervalidasi sebelum waktu prediksi. Hasilnya disimpan terpisah untuk evaluasi; odds pasar + calibration tetap menjadi prediksi 1X2 utama sampai perbandingan walk-forward mendukung perubahan.</p></div>`;
 }
 $("predictionForm").addEventListener("submit",async e=>{
@@ -453,6 +478,7 @@ $("predictionForm").addEventListener("submit",async e=>{
  ${renderDiagnosticModels(pred)}
  ${renderOddsNeighborTendencies(pred.neighborMatches)}
  ${renderPredictedScoreAnalysis(pred)}
+ ${renderMatchFlowSummary(pred)}
  ${renderAsianHandicaps(pred.ftDistribution)}
  <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">TOTAL GOALS</span><h6>Proyeksi total gol FT</h6></div><strong>${mainTotal} gol · ${pct(scoreTotalDistribution(pred.ftDistribution).find(x=>x.goals===mainTotal)?.p||0)}</strong></div><p class="small text-secondary">Peluang total gol dihitung dari seluruh distribusi skor, tidak hanya skor FT teratas.</p></div>
   ${renderAsianTotals(pred.ftDistribution,pred.neighborMatches)}
@@ -513,6 +539,44 @@ function renderLearning(){
 }
 function renderAll(){renderStats();renderLatest();renderReports();renderValidation();renderResults();renderDataset();renderOddsReview();renderPerformance();renderQuality();if($("page-learning"))renderLearning();}
 function renderStats(){const valid=records.filter(r=>r.status==="validated"),eligible=evaluationRecords(),oneXtwo=eligible.filter(r=>performanceProbabilities(r,"ensemble")),correct=oneXtwo.filter(r=>performancePredictedOutcome(r)===outcomeIndex(r)).length,learning=learningSampleRecords().length;$("statPredictions").textContent=records.length;$("statValidated").textContent=valid.length;$("statLearning").textContent=learning;$("statAccuracy").textContent=oneXtwo.length?(correct/oneXtwo.length*100).toFixed(1)+"%":"—";if($("modelInsightLearning"))$("modelInsightLearning").textContent=`${learning} record tervalidasi layak learning`;}
+const SETTLEMENT_KEYS=["fullWin","halfWin","push","halfLoss","fullLoss"];
+function mostLikelySettlement(probabilities){
+ if(!probabilities)return null;
+ const total=SETTLEMENT_KEYS.reduce((sum,key)=>sum+Number(probabilities[key]||0),0);
+ if(!Number.isFinite(total)||total<=0)return null;
+ return SETTLEMENT_KEYS.reduce((best,key)=>Number(probabilities[key]||0)>Number(probabilities[best]||0)?key:best,"fullWin");
+}
+function evaluateAsianTotalLine(record,line){
+ const model=snapshotFor(record)?.asianTotal?.model?.[String(line)];
+ if(!model||!validScorePair(record.actualFtHome,record.actualFtAway))return null;
+ const overProbability=Number(model.over?.fullWin||0)+Number(model.over?.halfWin||0);
+ const underProbability=Number(model.under?.fullWin||0)+Number(model.under?.halfWin||0);
+ if(!Number.isFinite(overProbability)||!Number.isFinite(underProbability))return null;
+ const side=overProbability>=underProbability?"over":"under";
+ const predicted=mostLikelySettlement(model[side]);
+ if(!predicted)return null;
+ const actual=settlementOutcome(totalGoals(record.actualFtHome,record.actualFtAway),line,side);
+ return {side,predicted,actual,hit:predicted===actual,pushCorrect:actual==="push"&&predicted==="push"};
+}
+function scoreDistributionFromSnapshot(record){
+ const source=snapshotFor(record)?.ft?.distribution;
+ if(!Array.isArray(source))return null;
+ const distribution=source.map(row=>Array.isArray(row)
+  ?{home:Number(row[0]),away:Number(row[1]),p:Number(row[2])}
+  :{home:Number(row?.home),away:Number(row?.away),p:Number(row?.p)});
+ return distribution.length&&distribution.every(row=>Number.isInteger(row.home)&&Number.isInteger(row.away)&&Number.isFinite(row.p)&&row.p>=0)?distribution:null;
+}
+function evaluateFixedHandicap(record,side,line){
+ const distribution=scoreDistributionFromSnapshot(record);
+ if(!distribution||!validScorePair(record.actualFtHome,record.actualFtAway))return null;
+ const homeLine=side==="home"?line:-line;
+ const probabilities=handicapSettlementDistribution(distribution,homeLine,side);
+ const predicted=mostLikelySettlement(probabilities);
+ if(!predicted)return null;
+ const margin=Number(record.actualFtHome)-Number(record.actualFtAway);
+ const actual=settlementOutcome(margin,-homeLine,side==="home"?"over":"under");
+ return {predicted,actual,hit:predicted===actual,pushCorrect:actual==="push"&&predicted==="push"};
+}
 function renderPerformance(){
  const allList=evaluationRecords(),list=performanceFilteredRecords(allList),n=list.length,validated=records.filter(r=>r.status==="validated").length;
  const scoreHits=list.filter(r=>+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway).length;
@@ -524,14 +588,32 @@ function renderPerformance(){
  $("perfScore").textContent=scoreAcc===null?"—":scoreAcc.toFixed(1)+"%";
  $("perfHtScore").textContent=htAcc===null?"—":htAcc.toFixed(1)+"%";
  $("perfWin").textContent=winAcc===null?"—":winAcc.toFixed(1)+"%";
- const overallComponents=[];
- if(winAcc!==null)overallComponents.push({accuracy:winAcc,weight:.4});
- $("perfOverall").textContent="—";
+ $("perfScoreDetail").textContent=`${scoreHits} / ${n} tepat`;
+ $("perfHtScoreDetail").textContent=`${htHits} / ${htRows.length} tepat`;
+ $("perfWinDetail").textContent=`${winHits} / ${oneXtwoRows.length} tepat`;
  $("perfSample").textContent=n;
  $("perfTotal").textContent=records.length;$("perfPending").textContent=records.filter(r=>r.status!=="validated").length;$("perfValidated").textContent=validated;
- const ouRows=list.map(r=>{const snap=snapshotFor(r),model=snap?.asianTotal?.model?.["2.5"];if(!model)return null;const side=model.over.fullWin>=model.under.fullWin?"over":"under",goals=totalGoals(r.actualFtHome,r.actualFtAway),actual=goals>2.5?"over":"under";return {side,actual,hit:side===actual};}).filter(Boolean);
- const ouHits=ouRows.filter(x=>x.hit).length;
- $("perfOuAccuracy").textContent=ouRows.length?(ouHits/ouRows.length*100).toFixed(1)+"%":"—";
+ const ouMetrics=[2.5,3.5].map(line=>{
+  const rows=list.map(record=>{
+   const model=snapshotFor(record)?.asianTotal?.model?.[String(line)];
+   if(!model||!validScorePair(record.actualFtHome,record.actualFtAway))return null;
+   const side=Number(model.over?.fullWin||0)>=Number(model.under?.fullWin||0)?"over":"under";
+   const goals=totalGoals(record.actualFtHome,record.actualFtAway),actual=goals>line?"over":"under";
+   return {side,actual,hit:side===actual};
+  }).filter(Boolean);
+  const overRows=rows.filter(row=>row.side==="over"),underRows=rows.filter(row=>row.side==="under");
+  return {
+   line,rows,hits:rows.filter(row=>row.hit).length,
+   overHits:overRows.filter(row=>row.hit).length,overN:overRows.length,
+   underHits:underRows.filter(row=>row.hit).length,underN:underRows.length
+  };
+ });
+ const ou25=ouMetrics[0],ou35=ouMetrics[1];
+ const ou25Acc=ou25.rows.length?ou25.hits/ou25.rows.length*100:null,ou35Acc=ou35.rows.length?ou35.hits/ou35.rows.length*100:null;
+ $("perfOuAccuracy").textContent=ou25Acc===null?"—":ou25Acc.toFixed(1)+"%";
+ $("perfOu35Accuracy").textContent=ou35Acc===null?"—":ou35Acc.toFixed(1)+"%";
+ $("perfOu25Detail").textContent=`${ou25.hits} / ${ou25.rows.length} tepat`;
+ $("perfOu35Detail").textContent=`${ou35.hits} / ${ou35.rows.length} tepat`;
  const hdpRows=list.map(r=>{
   const projection=snapshotFor(r)?.asianHandicapMain;
   if(!projection||!validScorePair(r.actualFtHome,r.actualFtAway))return null;
@@ -542,22 +624,82 @@ function renderPerformance(){
  }).filter(Boolean);
  const hdpHits=hdpRows.filter(x=>x.hit).length,hdpAcc=hdpRows.length?hdpHits/hdpRows.length*100:null;
  $("perfHdpAccuracy").textContent=hdpAcc===null?"—":hdpAcc.toFixed(1)+"%";
- if(ouRows.length)overallComponents.push({accuracy:ouHits/ouRows.length*100,weight:.15});
- if(hdpAcc!==null)overallComponents.push({accuracy:hdpAcc,weight:.15});
- if(htAcc!==null)overallComponents.push({accuracy:htAcc,weight:.15});
- if(scoreAcc!==null)overallComponents.push({accuracy:scoreAcc,weight:.15});
+ $("perfHdpDetail").textContent=`${hdpHits} / ${hdpRows.length} tepat; push tidak masuk`;
+ // Evaluate the model's more probable side independently on every archived Asian line.
+ const counts={overWin:0,underWin:0,push:0,halfWin:0,halfLoss:0,fullLoss:0};let asianHits=0,asianN=0,pushCorrect=0;
+ const asianMetrics=TOTAL_LINES.map(line=>{
+  const rows=list.map(record=>evaluateAsianTotalLine(record,line)).filter(Boolean);
+  rows.forEach(row=>{
+   if(row.side==="over"&&row.actual==="fullWin")counts.overWin++;
+   if(row.side==="under"&&row.actual==="fullWin")counts.underWin++;
+   if(row.actual==="push")counts.push++;
+   if(row.actual==="halfWin")counts.halfWin++;
+   if(row.actual==="halfLoss")counts.halfLoss++;
+   if(row.actual==="fullLoss")counts.fullLoss++;
+   if(row.pushCorrect)pushCorrect++;
+  });
+  const hits=rows.filter(row=>row.hit).length;
+  asianHits+=hits;asianN+=rows.length;
+  return {
+   line,rows,hits,pushes:rows.filter(row=>row.actual==="push").length,
+   predictedPushes:rows.filter(row=>row.predicted==="push").length,
+   pushCorrect:rows.filter(row=>row.pushCorrect).length
+  };
+ });
+ $("perfAsianAccuracy").textContent=asianN?(asianHits/asianN*100).toFixed(1)+"%":"—";
+ $("perfAsianDetail").textContent=`${asianHits} / ${asianN} settlement tepat`;
+ $("perfOverWins").textContent=counts.overWin;$("perfUnderWins").textContent=counts.underWin;$("perfPush").textContent=counts.push;$("perfPushCorrect").textContent=pushCorrect;$("perfHalf").textContent=counts.halfWin+counts.halfLoss;$("perfLoss").textContent=counts.fullLoss;
+ const handicapLines=[-2.5,-1.5,-.5,.5,1.5,2.5];
+ const fixedHandicapMetrics=["home","away"].flatMap(side=>handicapLines.map(line=>{
+  const rows=list.map(record=>evaluateFixedHandicap(record,side,line)).filter(Boolean);
+  const hits=rows.filter(row=>row.hit).length;
+  return {
+   side,line,rows,hits,pushes:rows.filter(row=>row.actual==="push").length,
+   predictedPushes:rows.filter(row=>row.predicted==="push").length,
+   pushCorrect:rows.filter(row=>row.pushCorrect).length
+  };
+ }));
+ const fixedHandicapN=fixedHandicapMetrics.reduce((sum,metric)=>sum+metric.rows.length,0);
+ const fixedHandicapHits=fixedHandicapMetrics.reduce((sum,metric)=>sum+metric.hits,0);
+ const fixedHandicapAccuracy=fixedHandicapN?fixedHandicapHits/fixedHandicapN*100:null;
+ $("perfFixedHdpAccuracy").textContent=fixedHandicapAccuracy===null?"—":fixedHandicapAccuracy.toFixed(1)+"%";
+ $("perfFixedHdpDetail").textContent=`${fixedHandicapHits} / ${fixedHandicapN} settlement tepat`;
+ const overallComponents=[];
+ [
+  {accuracy:winAcc,weight:.30},{accuracy:htAcc,weight:.15},{accuracy:scoreAcc,weight:.15},
+  {accuracy:ou25Acc,weight:.075},{accuracy:ou35Acc,weight:.075},
+  {accuracy:asianN?asianHits/asianN*100:null,weight:.10},{accuracy:fixedHandicapAccuracy,weight:.15}
+ ].forEach(component=>{if(component.accuracy!==null)overallComponents.push(component);});
  const overallWeight=overallComponents.reduce((sum,item)=>sum+item.weight,0);
  $("perfOverall").textContent=overallWeight?(overallComponents.reduce((sum,item)=>sum+item.accuracy*item.weight,0)/overallWeight).toFixed(1)+"%":"—";
- $("perfAsianAccuracy").textContent=ouRows.length?(ouHits/ouRows.length*100).toFixed(1)+"%":"—";
- // Evaluate the model's more probable side independently on every archived Asian line.
- const counts={overWin:0,underWin:0,push:0,halfWin:0,halfLoss:0,fullLoss:0};let asianHits=0,asianN=0;
- list.forEach(r=>{const snap=snapshotFor(r),goals=totalGoals(r.actualFtHome,r.actualFtAway);TOTAL_LINES.forEach(line=>{const m=snap?.asianTotal?.model?.[String(line)];if(!m)return;const overP=m.over.fullWin+m.over.halfWin,underP=m.under.fullWin+m.under.halfWin,side=overP>=underP?"over":"under",actual=settlementOutcome(goals,line,side);if(side==="over"&&actual==="fullWin")counts.overWin++;if(side==="under"&&actual==="fullWin")counts.underWin++;if(actual==="push")counts.push++;if(actual==="halfWin")counts.halfWin++;if(actual==="halfLoss")counts.halfLoss++;if(actual==="fullLoss")counts.fullLoss++;
- const outcomes=["fullWin","halfWin","push","halfLoss","fullLoss"],predicted=outcomes.reduce((best,k)=>m[side][k]>m[side][best]?k:best,"fullWin");asianN++;if(predicted===actual)asianHits++;
- });});
- $("perfAsianAccuracy").textContent=asianN?(asianHits/asianN*100).toFixed(1)+"%":"—";
- $("perfOverWins").textContent=counts.overWin;$("perfUnderWins").textContent=counts.underWin;$("perfPush").textContent=counts.push;$("perfHalf").textContent=counts.halfWin+counts.halfLoss;$("perfLoss").textContent=counts.fullLoss;
- const rows=[0,1,2].map(i=>{const subset=oneXtwoRows.filter(r=>outcomeIndex(r)===i),correct=subset.filter(r=>performancePredictedOutcome(r)===i).length;return `<tr><td>${outcomeName(i)}</td><td>${subset.length}</td><td>${correct}</td><td>${subset.length?(correct/subset.length*100).toFixed(1)+"%":"—"}</td></tr>`;});
- $("perfOutcomeRows").innerHTML=rows.join("");
+ $("perfOverallDetail").textContent=overallWeight?`Bobot tersedia dinormalisasi · ${(overallWeight*100).toFixed(1)}% aktif`:"Belum ada sampel untuk metrik berbobot";
+ const outcomeRows=[0,1,2].map(i=>{
+  const subset=oneXtwoRows.filter(r=>outcomeIndex(r)===i),predicted=oneXtwoRows.filter(r=>performancePredictedOutcome(r)===i).length,correct=subset.filter(r=>performancePredictedOutcome(r)===i).length;
+  return `<tr><td>${outcomeName(i)}</td><td>${subset.length}</td><td>${predicted}</td><td>${correct}</td><td>${subset.length?(correct/subset.length*100).toFixed(1)+"%":"—"}</td><td>${predicted?(correct/predicted*100).toFixed(1)+"%":"—"}</td></tr>`;
+ }).join("");
+ const exactRows=[
+  {label:"HT tepat",rows:htRows,hits:htHits},
+  {label:"FT tepat",rows:list,hits:scoreHits}
+ ].map(metric=>`<tr><td>${metric.label}</td><td>${metric.rows.length}</td><td>${metric.hits}</td><td>${metric.rows.length?(metric.hits/metric.rows.length*100).toFixed(1)+"%":"—"}</td></tr>`).join("");
+ const ouDetailRows=ouMetrics.map(({line,rows,hits,overHits,overN,underHits,underN})=>{
+  const predictedOver=rows.filter(row=>row.side==="over").length,predictedUnder=rows.length-predictedOver;
+  const actualOver=rows.filter(row=>row.actual==="over").length,actualUnder=rows.length-actualOver;
+  return `<tr><td>${line.toFixed(1)}</td><td>${predictedOver}</td><td>${predictedUnder}</td><td>${actualOver}</td><td>${actualUnder}</td><td>${overHits} / ${overN} (${overN?(overHits/overN*100).toFixed(1):"—"}%)</td><td>${underHits} / ${underN} (${underN?(underHits/underN*100).toFixed(1):"—"}%)</td><td>${hits} / ${rows.length}</td><td>${rows.length?(hits/rows.length*100).toFixed(1)+"%":"—"}</td></tr>`;
+ }).join("");
+ const asianDetailRows=asianMetrics.map(({line,rows,hits,pushes,predictedPushes,pushCorrect:correctPushes})=>`<tr><td>${line.toFixed(2)}</td><td>${rows.length}</td><td>${hits} / ${rows.length}</td><td>${rows.length?(hits/rows.length*100).toFixed(1)+"%":"—"}</td><td>${predictedPushes}</td><td>${pushes}</td><td>${correctPushes} / ${pushes}</td></tr>`).join("");
+ const fixedHdpDetailRows=fixedHandicapMetrics.map(({side,line,rows,hits,pushes,predictedPushes,pushCorrect:correctPushes})=>{
+  const label=side==="home"?"Home":"Away",sign=line>0?"+":"";
+  return `<tr><td>${label}</td><td>${sign}${line.toFixed(1)}</td><td>${rows.length}</td><td>${hits} / ${rows.length}</td><td>${rows.length?(hits/rows.length*100).toFixed(1)+"%":"—"}</td><td>${predictedPushes}</td><td>${pushes}</td><td>${correctPushes} / ${pushes}</td></tr>`;
+ }).join("");
+ const detailSection=(title,table)=>`<article class="accuracy-detail-card"><h5>${title}</h5><div class="table-responsive">${table}</div></article>`;
+ $("perfAccuracyDetails").innerHTML=[
+  detailSection("1X2 · frekuensi dan akurasi per hasil",`<table class="table table-sm"><thead><tr><th>Hasil</th><th>Aktual</th><th>Prediksi kelas</th><th>Benar</th><th>Akurasi aktual</th><th>Presisi prediksi</th></tr></thead><tbody>${outcomeRows}</tbody></table>`),
+  detailSection("Skor tepat HT dan FT",`<table class="table table-sm"><thead><tr><th>Metrik</th><th>Sampel</th><th>Tepat</th><th>Akurasi</th></tr></thead><tbody>${exactRows}</tbody></table>`),
+  detailSection("Over / Under · ketepatan per sisi",`<table class="table table-sm"><thead><tr><th>Garis</th><th>Pred. O</th><th>Pred. U</th><th>Aktual O</th><th>Aktual U</th><th>Over benar / pred.</th><th>Under benar / pred.</th><th>Benar total / n</th><th>Akurasi total</th></tr></thead><tbody>${ouDetailRows}</tbody></table>`),
+  detailSection("Asian Total · settlement & push",`<table class="table table-sm"><thead><tr><th>Garis</th><th>Sampel</th><th>Settlement benar</th><th>Akurasi</th><th>Push prediksi</th><th>Push aktual</th><th>Push benar / aktual</th></tr></thead><tbody>${asianDetailRows}</tbody></table>`),
+  detailSection("Handicap tetap · settlement & push",`<table class="table table-sm"><thead><tr><th>Sisi</th><th>Garis</th><th>Sampel</th><th>Settlement benar</th><th>Akurasi</th><th>Push prediksi</th><th>Push aktual</th><th>Push benar / aktual</th></tr></thead><tbody>${fixedHdpDetailRows}</tbody></table>`)
+ ].join("");
+ $("perfOutcomeRows").innerHTML=outcomeRows;
  const minSamples=performanceMinimumSamples(),periods=new Map();list.forEach(r=>{const key=matchDay(r.matchDate).slice(0,7)||"Tanggal tidak tersedia";if(!periods.has(key))periods.set(key,[]);periods.get(key).push(r);});
  $("perfPeriodRows").innerHTML=[...periods.entries()].filter(([,items])=>items.length>=minSamples).sort((a,b)=>b[0].localeCompare(a[0])).map(([period,items])=>{const exact=items.filter(r=>+r.predFtHome===+r.actualFtHome&&+r.predFtAway===+r.actualFtAway).length,oneXtwo=items.filter(r=>performanceProbabilities(r,"ensemble")),correct=oneXtwo.filter(r=>performancePredictedOutcome(r)===outcomeIndex(r)).length;return `<tr><td>${esc(period)}</td><td>${items.length}</td><td>${oneXtwo.length}</td><td>${(exact/items.length*100).toFixed(1)}%</td><td>${oneXtwo.length?(correct/oneXtwo.length*100).toFixed(1)+"%":"—"}</td></tr>`;}).join("")||`<tr><td colspan="5" class="empty-state">Belum ada bulan yang memenuhi minimum ${minSamples} sampel untuk filter ini.</td></tr>`;
  renderPerformanceVisuals(list);
@@ -715,10 +857,13 @@ function renderPerformanceComparison(list){
  const ranks=new Map(sorted.filter(item=>item.n).map((item,index)=>[item.key,index+1]));
  const availableEvaluation=evaluationRecords();
  const archivedCount=source=>availableEvaluation.filter(record=>performanceProbabilities(record,"market")&&performanceProbabilities(record,source)).length;
+ const walkForward=performanceWalkForward();
+ const walkForwardModels=new Map((walkForward?.benchmarks||[]).map(model=>[model.key,model]));
+ const walkForwardCoverage=`Walk-forward klasifier: Logistic ${walkForwardModels.get("logistic")?.n||0}, Gradient Boosting ${walkForwardModels.get("boosted")?.n||0} sampel; maksimum ${walkForward?.maxPriorSamples||0} data eligible tersedia sebelum forecast (ambang ${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES}).`;
  const coverage=$("perfBenchmarkCoverage");
  if(coverage)coverage.textContent=current
-  ?`Setiap metode dibandingkan dengan odds pada fixture yang memiliki kedua output. Arsip valid: calibration ${archivedCount("calibratedMarket")}, KNN K=25 ${archivedCount("knn25")}, Logistic ${archivedCount("multinomialLogistic")}, Gradient Boosting ${archivedCount("gradientBoosting")}.`
-  :`Belum ada output calibration model baru. Arsip legacy ditampilkan terpisah bila tersedia; metode diagnostik baru hanya muncul setelah ambang data dan hasil validasinya tersedia.`;
+  ?`Setiap metode arsip dibandingkan pada fixture yang memiliki kedua output. Snapshot tervalidasi: calibration ${archivedCount("calibratedMarket")}, KNN K=25 ${archivedCount("knn25")}, Logistic ${archivedCount("multinomialLogistic")}, Gradient Boosting ${archivedCount("gradientBoosting")}. ${walkForwardCoverage}`
+  :`Belum ada output calibration model baru. Arsip legacy ditampilkan terpisah bila tersedia. ${walkForwardCoverage}`;
  if(!paired.length){
   $("perfComparisonChart").innerHTML='<div class="empty-state">Belum ada prediksi tervalidasi yang cukup untuk membandingkan model 1X2. Hasilnya akan muncul setelah forecast versi baru divalidasi.</div>';
   $("perfComparisonRows").innerHTML='<tr><td colspan="6" class="empty-state">Perbandingan belum tersedia.</td></tr>';
@@ -782,16 +927,19 @@ function renderPerformanceScoreErrors(list){
 }
 
 function renderPerformanceOverUnder(list){
- const lines=[1.5,2.5,3.5],rows=lines.map(line=>{
-  const correct=list.filter(record=>{
-   const predicted=Number(record.predFtHome)+Number(record.predFtAway)>line;
-   const actual=Number(record.actualFtHome)+Number(record.actualFtAway)>line;
-   return predicted===actual;
-  }).length;
-  return {line,n:list.length,correct,accuracy:list.length?correct/list.length:null};
+ const lines=[2.5,3.5],rows=lines.map(line=>{
+  const scored=list.map(record=>{
+   const model=snapshotFor(record)?.asianTotal?.model?.[String(line)];
+   if(!model)return null;
+   const predicted=Number(model.over?.fullWin||0)>=Number(model.under?.fullWin||0);
+   const actual=totalGoals(record.actualFtHome,record.actualFtAway)>line;
+   return {predicted,actual};
+  }).filter(Boolean);
+  const correct=scored.filter(item=>item.predicted===item.actual).length;
+  return {line,n:scored.length,correct,accuracy:scored.length?correct/scored.length:null};
  });
- if(!list.length){$("perfOverUnderChart").innerHTML='<div class="empty-state">Data skor tervalidasi belum tersedia.</div>';return;}
- const bars=rows.map(row=>`<div class="metric-bar-row"><span>Garis ${row.line.toFixed(1)} · n=${row.n}</span><div class="metric-bar-track"><i style="width:${(row.accuracy*100).toFixed(1)}%"></i></div><b>${(row.accuracy*100).toFixed(1)}%</b></div>`).join("");
+ if(!rows.some(row=>row.n)){$("perfOverUnderChart").innerHTML='<div class="empty-state">Snapshot O/U 2.5 dan 3.5 belum tersedia untuk data tervalidasi.</div>';return;}
+ const bars=rows.filter(row=>row.n).map(row=>`<div class="metric-bar-row"><span>Garis ${row.line.toFixed(1)} · n=${row.n}</span><div class="metric-bar-track"><i style="width:${(row.accuracy*100).toFixed(1)}%"></i></div><b>${(row.accuracy*100).toFixed(1)}%</b></div>`).join("");
  $("perfOverUnderChart").innerHTML=bars;
 }
 
@@ -825,34 +973,79 @@ function renderPerformanceWalkForward(){
  }
  const valid=backtest.metrics.filter(metric=>metric.n);
  const rows=valid.map(metric=>`<tr><td>${metric.k}${backtest.bestK.includes(metric.k)?' <span class="best-k-tag">Brier terendah</span>':""}</td><td>${metric.n}</td><td>${(metric.accuracy*100).toFixed(1)}%</td><td>${metric.brier.toFixed(3)}</td><td>${metric.logLoss.toFixed(3)}</td></tr>`).join("");
- const benchmarkRows=backtest.benchmarks.filter(metric=>metric.n).map(metric=>`<tr><td>${esc(metric.label)}</td><td>${metric.n}</td><td>${(metric.accuracy*100).toFixed(1)}%</td><td>${metric.brier.toFixed(3)}</td><td>${metric.logLoss.toFixed(3)}</td></tr>`).join("");
+ const benchmarkRows=backtest.benchmarks.map(metric=>{
+  const diagnostic=["logistic","boosted"].includes(metric.key),status=metric.n
+   ?"Terukur · walk-forward"
+   :diagnostic
+    ?`Tidak ada target dengan ${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES}+ data saat forecast; maksimum ${backtest.maxPriorSamples}.`
+    :"Belum tersedia";
+  return `<tr><td>${esc(metric.label)}</td><td>${metric.n}</td><td>${metric.n?(metric.accuracy*100).toFixed(1)+"%":"—"}</td><td>${metric.n?metric.brier.toFixed(3):"—"}</td><td>${metric.n?metric.logLoss.toFixed(3):"—"}</td><td>${esc(status)}</td></tr>`;
+ }).join("");
  const knnRows=rows?`<div class="table-responsive mt-3"><table class="table"><thead><tr><th>KNN K</th><th>Sampel</th><th>Akurasi</th><th>Brier</th><th>Log Loss</th></tr></thead><tbody>${rows}</tbody></table></div>`:"";
- $("perfWalkForwardChart").innerHTML=`<p class="small text-secondary">Walk-forward dibatasi waktu: forecast target tidak dilatih oleh hasil tervalidasi setelah waktu prediksinya. Model benchmark menampilkan odds, calibration online, dan KNN K=25.</p><div class="table-responsive"><table class="table"><thead><tr><th>Model 1X2</th><th>Sampel</th><th>Akurasi</th><th>Brier</th><th>Log Loss</th></tr></thead><tbody>${benchmarkRows||'<tr><td colspan="5">Benchmark 1X2 belum tersedia.</td></tr>'}</tbody></table></div>${knnRows}`;
+ $("perfWalkForwardChart").innerHTML=`<p class="small text-secondary">Walk-forward dibatasi waktu: target hanya memakai hasil tervalidasi sebelum waktu forecast, tanpa memasukkan fixture yang sedang diuji. Logistic dan Gradient Boosting dilatih ulang pada setiap titik waktu dan hanya dinilai jika data pra-forecast memenuhi minimum ${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES}.</p><div class="table-responsive"><table class="table"><thead><tr><th>Model 1X2</th><th>Sampel</th><th>Akurasi</th><th>Brier</th><th>Log Loss</th><th>Status</th></tr></thead><tbody>${benchmarkRows||'<tr><td colspan="6">Benchmark 1X2 belum tersedia.</td></tr>'}</tbody></table></div>${knnRows}`;
 }
 
 function renderPerformanceOddsClusters(list){
- const groups=new Map();
- list.forEach(record=>{
-  const snapshot=snapshotFor(record)||{},key=snapshot.odds?.cluster||oddsClusterClass(record.oddHome,record.oddDraw,record.oddAway)||"Kelompok tidak tersedia";
-  if(!groups.has(key))groups.set(key,[]);
-  groups.get(key).push(record);
+ const output=$("perfOddsSimilarityOutput"),targetOdds=["perfOddsHome","perfOddsDraw","perfOddsAway"].map(id=>parseNumeric($(id).value));
+ if(targetOdds.some(value=>value===null||value<=1)){
+  output.innerHTML='<div class="alert alert-warning mb-0">Masukkan ketiga odds lebih besar dari 1.00 untuk menjalankan pencarian.</div>';
+  return;
+ }
+ const tolerance=Number($("perfOddsDistance").value),targetProbabilities=normalizedOdds(...targetOdds);
+ const ranked=list.map(record=>{
+  const probabilities=performanceProbabilities(record,"market");
+  if(!probabilities||probabilities.some(value=>!Number.isFinite(value)))return null;
+  const distance=Math.sqrt(probabilities.reduce((sum,value,index)=>sum+(value-targetProbabilities[index])**2,0));
+  return {record,distance};
+ }).filter(Boolean).sort((a,b)=>a.distance-b.distance);
+ const matches=ranked.filter(item=>item.distance<=tolerance),count=matches.length||1;
+ const outcomeCounts=[0,0,0],goals={home:0,away:0,total:0},over={twoFive:0,threeFive:0};
+ matches.forEach(({record})=>{
+  outcomeCounts[outcomeIndex(record)]++;
+  const home=Number(record.actualFtHome),away=Number(record.actualFtAway),total=home+away;
+  goals.home+=home;goals.away+=away;goals.total+=total;
+  if(total>2.5)over.twoFive++;
+  if(total>3.5)over.threeFive++;
  });
- const rows=[...groups.entries()].filter(([,items])=>items.length>=performanceMinimumSamples()).sort((a,b)=>b[1].length-a[1].length);
- $("perfOddsClusterRows").innerHTML=rows.length?rows.map(([key,items])=>{
-  const oneXtwo=items.filter(record=>performanceProbabilities(record,"ensemble"));
-  const correct=oneXtwo.filter(record=>performancePredictedOutcome(record)===outcomeIndex(record)).length;
-  const exact=items.filter(record=>+record.predFtHome===+record.actualFtHome&&+record.predFtAway===+record.actualFtAway).length;
-  const totalMae=items.reduce((sum,record)=>sum+Math.abs(Number(record.predFtHome)+Number(record.predFtAway)-Number(record.actualFtHome)-Number(record.actualFtAway)),0)/items.length;
-  return `<tr><td>${esc(key)}</td><td>${items.length} / ${oneXtwo.length}</td><td>${oneXtwo.length?(correct/oneXtwo.length*100).toFixed(1)+"%":"—"}</td><td>${(exact/items.length*100).toFixed(1)}%</td><td>${totalMae.toFixed(2)}</td></tr>`;
- }).join(""):`<tr><td colspan="5" class="empty-state">Belum ada kelompok odds yang memenuhi minimum ${performanceMinimumSamples()} sampel.</td></tr>`;
+ const outcomeNames=["Home","Draw","Away"],outcomeCards=outcomeNames.map((name,index)=>`<div class="probability-card"><span>HASIL ${name.toUpperCase()}</span><b>${matches.length?(outcomeCounts[index]/count*100).toFixed(1)+"%":"—"}</b><small>${outcomeCounts[index]} dari ${matches.length} pertandingan</small></div>`).join("");
+ const handicapLines=[-2.5,-1.5,-.5,.5,1.5,2.5],handicapRows=["home","away"].flatMap(side=>handicapLines.map(line=>{
+  let covered=0,pushes=0;
+  matches.forEach(({record})=>{
+   const homeLine=side==="home"?line:-line,margin=Number(record.actualFtHome)-Number(record.actualFtAway);
+   const settlement=settlementOutcome(margin,-homeLine,side==="home"?"over":"under");
+   if(settlement==="fullWin"||settlement==="halfWin")covered++;
+   if(settlement==="push")pushes++;
+  });
+  return `<tr><td>${side==="home"?"Home":"Away"}</td><td>${line>0?"+":""}${line.toFixed(1)}</td><td>${covered} / ${matches.length}</td><td>${matches.length?(covered/count*100).toFixed(1)+"%":"—"}</td><td>${pushes}</td></tr>`;
+ })).join("");
+ const matchRows=matches.map(({record,distance})=>`<tr><td>${fmtDate(record.matchDate)}</td><td>${matchName(record)}</td><td>${formatOdds(record)}</td><td><b>${score(record.actualFtHome,record.actualFtAway)}</b></td><td>${outcomeName(outcomeIndex(record))}</td><td>${distance.toFixed(4)}</td></tr>`).join("");
+ const noMatches='<div class="empty-state">Tidak ada pertandingan tervalidasi dalam toleransi ini. Coba tingkatkan toleransi atau ubah odds target.</div>';
+ output.innerHTML=`<div class="similarity-summary"><b>${matches.length}</b> pertandingan serupa dari ${ranked.length} record tervalidasi dengan odds lengkap · target ${targetOdds.map(value=>value.toFixed(2)).join(" / ")} · jarak probabilitas maksimum ${tolerance.toFixed(2)}</div>
+ ${matches.length?`<div class="probability-grid similarity-outcome-grid">${outcomeCards}</div>
+ <div class="similarity-facts"><span>Rata-rata skor <b>${(goals.home/count).toFixed(2)} – ${(goals.away/count).toFixed(2)}</b></span><span>Rata-rata gol <b>${(goals.total/count).toFixed(2)}</b></span><span>Over 2.5 <b>${over.twoFive} / ${matches.length} (${(over.twoFive/count*100).toFixed(1)}%)</b></span><span>Over 3.5 <b>${over.threeFive} / ${matches.length} (${(over.threeFive/count*100).toFixed(1)}%)</b></span></div>
+ <h6 class="mt-4">Handicap berdasarkan margin FT aktual</h6><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Sisi</th><th>Garis</th><th>Cover</th><th>Cover %</th><th>Push</th></tr></thead><tbody>${handicapRows}</tbody></table></div>
+ <h6 class="mt-4">Pertandingan pembanding</h6><div class="table-responsive"><table class="table"><thead><tr><th>Tanggal</th><th>Pertandingan</th><th>Odds H/D/A</th><th>Skor FT</th><th>Hasil</th><th>Jarak</th></tr></thead><tbody>${matchRows}</tbody></table></div>`:noMatches}`;
 }
 
 function renderPerformanceMethodAudit(comparison,filteredRecords){
  const metricByKey=new Map(comparison.metrics.map(metric=>[metric.key,metric]));
- const learning=learningSampleRecords();
+ const learning=predictionTrainingRecords(localTimestampWita());
  const lowScoreSamples=learning.filter(r=>Number(r.actualFtHome)<=1&&Number(r.actualFtAway)<=1).length;
  const dixonEvaluations=(filteredRecords||evaluationRecords()).filter(r=>snapshotFor(r)?.scoreModels?.dixonColes?.active&&validScorePair(snapshotFor(r)?.scoreModels?.dixonColes?.main?.home,snapshotFor(r)?.scoreModels?.dixonColes?.main?.away));
  const dixonExact=dixonEvaluations.filter(r=>{const main=snapshotFor(r).scoreModels.dixonColes.main;return Number(main.home)===Number(r.actualFtHome)&&Number(main.away)===Number(r.actualFtAway);}).length;
+ const diagnosticArchiveCount=key=>records.filter(record=>performanceProbabilities(record,key)).length;
+ const dixonArchiveCount=records.filter(record=>snapshotFor(record)?.scoreModels?.dixonColes?.active).length;
+ const classifierReady=learning.length>=DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES;
+ const dixonReady=learning.length>=DIXON_COLES_MIN_SAMPLES&&lowScoreSamples>=DIXON_COLES_MIN_LOW_SCORES;
+ const dixonMissing=[];
+ if(learning.length<DIXON_COLES_MIN_SAMPLES)dixonMissing.push(`${DIXON_COLES_MIN_SAMPLES-learning.length} record`);
+ if(lowScoreSamples<DIXON_COLES_MIN_LOW_SCORES)dixonMissing.push(`${DIXON_COLES_MIN_LOW_SCORES-lowScoreSamples} skor rendah`);
+ const readinessCard=(name,ready,progress,counts,detail,stored)=>`<article class="readiness-card ${ready?"is-ready":"is-waiting"}"><div class="readiness-card-head"><h5>${esc(name)}</h5><span class="method-status ${ready?"ready":"insufficient"}">${ready?"Siap":"Menunggu data"}</span></div><strong class="readiness-count">${counts}</strong><div class="readiness-progress" role="progressbar" aria-label="Kesiapan ${esc(name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress)}"><i style="width:${Math.max(0,Math.min(100,progress))}%"></i></div><p>${esc(detail)}</p><small>Snapshot tersimpan: ${stored}</small></article>`;
+ $("methodReadinessCards").innerHTML=[
+  readinessCard("Multinomial Logistic",classifierReady,learning.length/DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES*100,`${learning.length} / ${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES} record`,`Syarat forecast baru: ${classifierReady?"terpenuhi":`kurang ${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES-learning.length} record eligible`}.`,diagnosticArchiveCount("multinomialLogistic")),
+  readinessCard("Gradient Boosting",classifierReady,learning.length/DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES*100,`${learning.length} / ${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES} record`,`Syarat forecast baru: ${classifierReady?"terpenuhi":`kurang ${DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES-learning.length} record eligible`}.`,diagnosticArchiveCount("gradientBoosting")),
+  readinessCard("Dixon-Coles",dixonReady,Math.min(learning.length/DIXON_COLES_MIN_SAMPLES,lowScoreSamples/DIXON_COLES_MIN_LOW_SCORES)*100,`${learning.length} / ${DIXON_COLES_MIN_SAMPLES} record · ${lowScoreSamples} / ${DIXON_COLES_MIN_LOW_SCORES} skor rendah`,`Syarat forecast baru: ${dixonReady?"terpenuhi":`kurang ${dixonMissing.join(" dan ")}`}.`,dixonArchiveCount)
+ ].join("");
  const describe=key=>{
   if(key==="dixonColes")return dixonEvaluations.length
    ?`FT exact ${((dixonExact/dixonEvaluations.length)*100).toFixed(1)}%; n=${dixonEvaluations.length}.`
@@ -873,13 +1066,13 @@ function renderPerformanceMethodAudit(comparison,filteredRecords){
  const html=methods.map(([name,evidence,key,active,minimum])=>{
   const metric=key?metricByKey.get(key):null;
   const ready=key==="dixonColes"
-   ?learning.length>=DIXON_COLES_MIN_SAMPLES&&lowScoreSamples>=DIXON_COLES_MIN_LOW_SCORES
+   ?dixonReady
    :key==="multinomialLogistic"||key==="gradientBoosting"
-    ?learning.length>=DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES
+    ?classifierReady
     :true;
   const measured=key==="dixonColes"?dixonEvaluations.length>0:metric&&metric.n>0;
-  const status=!active?"Tidak digunakan":!ready?"Menunggu minimum data":measured?"Aktif · terukur":"Aktif · menunggu forecast tervalidasi";
-  const statusClass=!active?"not-implemented":measured?"evaluated":"insufficient";
+  const status=!active?"Tidak digunakan":!ready?measured?"Belum siap sekarang · arsip terukur":"Menunggu minimum data":measured?"Siap · terukur":"Siap · menunggu forecast tervalidasi";
+  const statusClass=!active?"not-implemented":!ready?"insufficient":measured?"evaluated":"ready";
   return `<tr><td>${esc(name)}</td><td><span class="method-status ${statusClass}">${status}</span></td><td>${esc(minimum)}</td><td>${esc(evidence)}</td><td>${esc(key?describe(key):"Tidak dinilai sebagai model 1X2 mandiri.")}</td></tr>`;
  }).join("");
  $("methodAuditRows").innerHTML=html;
@@ -1006,6 +1199,7 @@ $("reportRows").addEventListener("click",e=>{const button=e.target.closest("[dat
 ["reportSearch","reportFilter","validationSearch","datasetSearch"].forEach(id=>$(id).addEventListener(id==="reportFilter"?"change":"input",renderAll));
 ["perfStartDate","perfEndDate","perfOutcomeFilter","perfOverUnderFilter","perfTrendGranularity","perfMetricSelect","perfMinSamples"].forEach(id=>$(id).addEventListener(id==="perfMinSamples"?"input":"change",renderPerformance));
 $("perfFilterReset").addEventListener("click",()=>{$("perfStartDate").value="";$("perfEndDate").value="";$("perfOutcomeFilter").value="all";$("perfOverUnderFilter").value="all";$("perfTrendGranularity").value="month";$("perfMetricSelect").value="accuracy";$("perfMinSamples").value="3";renderPerformance();});
+$("perfOddsSearchBtn").addEventListener("click",()=>renderPerformanceOddsClusters(performanceFilteredRecords(evaluationRecords())));
 $("refreshBtn").addEventListener("click",loadData);
 $("patternSearchBtn").addEventListener("click",()=>{const side=$("patternSide").value,target=parseNumeric($("patternOddsValue").value);if(!["home","draw","away"].includes(side))return notify("Pilih odds Home, Draw, atau Away yang valid.");if(target===null||target<=1)return notify("Masukkan odds yang lebih besar dari 1.00.");renderOddsTree(side,target);});
 showApp();
@@ -1491,11 +1685,21 @@ function qlayWalkForwardBacktest(training) {
   }));
 
   const benchmarks={
-    market:{label:"Implied odds",correct:0,brier:0,logLoss:0,n:0},
-    calibrated:{label:"Online temperature calibration",correct:0,brier:0,logLoss:0,n:0},
-    knn25:{label:"KNN K=25",correct:0,brier:0,logLoss:0,n:0}
+    market:{key:"market",label:"Implied odds",correct:0,brier:0,logLoss:0,n:0},
+    calibrated:{key:"calibrated",label:"Online temperature calibration",correct:0,brier:0,logLoss:0,n:0},
+    knn25:{key:"knn25",label:"KNN K=25",correct:0,brier:0,logLoss:0,n:0},
+    logistic:{key:"logistic",label:"Multinomial Logistic · walk-forward",correct:0,brier:0,logLoss:0,n:0},
+    boosted:{key:"boosted",label:"Gradient Boosting stumps · walk-forward",correct:0,brier:0,logLoss:0,n:0}
   };
   const start = Math.max(0, usable.length - 150);
+  let maxPriorSamples=0;
+  const addBenchmark=(metric,probabilities,actual)=>{
+    if(!Array.isArray(probabilities)||probabilities.length!==3||probabilities.some(value=>!Number.isFinite(value)))return;
+    if(probabilities.indexOf(Math.max(...probabilities))===actual)metric.correct++;
+    metric.brier+=probabilities.reduce((sum,value,index)=>sum+Math.pow(value-(index===actual?1:0),2),0);
+    metric.logLoss-=Math.log(Math.max(1e-9,probabilities[actual]));
+    metric.n++;
+  };
 
   for (let i = start; i < usable.length; i++) {
     const target = usable[i];
@@ -1506,6 +1710,7 @@ function qlayWalkForwardBacktest(training) {
       normalizedTimestamp(r.validatedAt) &&
       normalizedTimestamp(r.validatedAt) <= targetTime
     ));
+    maxPriorSamples=Math.max(maxPriorSamples,pool.length);
     const targetOdds = oddsFeatures(target);
     const actual = outcomeIndex(target);
     const temperature=qlayFitMarketTemperature(pool).temperature;
@@ -1518,6 +1723,13 @@ function qlayWalkForwardBacktest(training) {
       metric.logLoss-=Math.log(Math.max(1e-9,p[actual]));
       metric.n++;
     });
+
+    if(pool.length>=DIAGNOSTIC_CLASSIFIER_MIN_SAMPLES){
+      const logistic=predictMultinomialLogistic(fitMultinomialLogistic(pool),targetOdds);
+      const boosted=predictBoosted(fitBoostedStumps(pool,15),targetOdds);
+      addBenchmark(benchmarks.logistic,logistic,actual);
+      addBenchmark(benchmarks.boosted,boosted,actual);
+    }
 
     if(pool.length<5)continue;
     const neighbors=qlayAllNeighbors(targetOdds,pool);
@@ -1594,6 +1806,7 @@ function qlayWalkForwardBacktest(training) {
   return {
     metrics,
     benchmarks:Object.values(benchmarks).filter(metric=>metric&&typeof metric==="object"&&"brier" in metric),
+    maxPriorSamples,
     weights: sum
       ? weights.map(w => w / sum)
       : weights.map(() => 1 / weights.length),
