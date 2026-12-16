@@ -6,7 +6,7 @@
   <title>Q-lay Probability</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-  <link rel="stylesheet" href="style.css?v=20261215-8">
+  <link rel="stylesheet" href="style.css?v=20261217-1">
 </head>
 <body>
   <div id="appView" class="app-shell">
@@ -22,6 +22,7 @@
         <button class="nav-link" data-page="performance"><i class="bi bi-speedometer2"></i> Performance Dashboard</button>
         <button class="nav-link" data-page="odds-pattern"><i class="bi bi-diagram-3"></i> Odds Pattern Analyzer</button>
         <button class="nav-link" data-page="quality"><i class="bi bi-shield-check"></i> Prediction Quality Monitor</button>
+        <button class="nav-link" data-page="methodology"><i class="bi bi-diagram-3"></i> Metodologi Model</button>
       </nav>
       <div class="sidebar-bottom">
         <div class="model-status"><span class="status-dot"></span><div><b>Learning engine</b><small id="modelStatus">Menunggu koneksi</small></div></div>
@@ -223,12 +224,114 @@
         </div>
       </section>
 
+      <section class="page" id="page-methodology">
+        <div class="page-intro"><div><h3>Metodologi &amp; Kesiapan Model</h3><p>Audit implementasi berdasarkan kode frontend yang tersedia. Status tidak otomatis berarti model akurat atau layak menjadi penentu utama.</p></div><span class="soft-tag">Evidence-based model audit</span></div>
+        <div class="methodology-callout"><strong>Prinsip penggunaan model</strong><p>Market de-vig menjadi baseline 1X2. Seluruh probabilitas turunan harus berasal dari distribusi yang sama dan lolos pemeriksaan numerik. Status kesiapan data dibagi tiga: merah = data jauh dari syarat minimum, kuning = data mendekati/baru memenuhi sebagian syarat, hijau = syarat minimum data terpenuhi. Hijau bukan jaminan akurasi; model tetap harus lolos walk-forward sebelum menjadi penentu utama.</p></div><div class="method-readiness-legend"><span><i class="readiness-dot red"></i> Merah: data kurang</span><span><i class="readiness-dot yellow"></i> Kuning: data sebagian</span><span><i class="readiness-dot green"></i> Hijau: syarat minimum data terpenuhi</span></div>
+        <div class="methodology-summary-grid">
+          <article class="methodology-summary"><span>Record API</span><strong id="methodTotal">—</strong><small>Seluruh record yang berhasil dimuat</small></article>
+          <article class="methodology-summary"><span>Eligible learning</span><strong id="methodEligible">—</strong><small>Validated, odds lengkap, skor FT valid</small></article>
+          <article class="methodology-summary"><span>Evaluasi unik</span><strong id="methodEvaluated">—</strong><small>Fixture tervalidasi dengan skor FT lengkap</small></article>
+        </div>
+        <div class="panel methodology-panel"><div class="panel-heading"><div><span class="eyebrow">METHOD REGISTER</span><h4>Status implementasi dan penggunaan</h4></div><span class="soft-tag">N diperbarui dari dataset</span></div>
+          <div class="methodology-grid" id="methodologyGrid">
+            <article class="method-card"><div class="method-card-head"><h5>Market Probability / De-vig</h5><span class="method-state active">Baseline</span></div><p>Mengubah odds 1X2 menjadi probabilitas pasar tanpa margin bookmaker.</p><div class="method-card-meta"><b data-method-n="market">N: —</b><span>Syarat: 1 set odds valid pada fixture target</span></div></article>
+            <article class="method-card"><div class="method-card-head"><h5>Poisson Score Model</h5><span class="method-state active">Aktif sebagai basis skor</span></div><p>Membangun distribusi skor dari estimasi laju gol; distribusi FT diselaraskan dengan probabilitas 1X2.</p><div class="method-card-meta"><b data-method-n="poisson">N: —</b><span>Minimum 30 skor FT untuk koreksi historis; target dukungan lebih kuat 150+</span></div></article>
+            <article class="method-card"><div class="method-card-head"><h5>K-Nearest Neighbors</h5><span class="method-state support">Pendukung</span></div><p>Mencari record odds historis terdekat. Multi-K memakai backtest kronologis untuk membandingkan nilai K.</p><div class="method-card-meta"><b data-method-n="knn">N: —</b><span>Minimum 30 skor FT; target kuat 150+ dan backtest kronologis</span></div></article>
+            <article class="method-card"><div class="method-card-head"><h5>Dixon-Coles</h5><span class="method-state conditional">Bersyarat</span></div><p>Koreksi skor rendah pada distribusi Poisson. Kode mensyaratkan minimal 20 record eligible dan 5 skor rendah 0-0 hingga 1-1.</p><div class="method-card-meta"><b data-method-n="dixon">N: —</b><span id="dixonGate">Menunggu pemeriksaan syarat</span></div></article>
+            <article class="method-card"><div class="method-card-head"><h5>Empirical Score Frequency</h5><span class="method-state support">Pendukung</span></div><p>Frekuensi skor HT/FT aktual dari tetangga historis dengan bobot kemiripan odds.</p><div class="method-card-meta"><b data-method-n="empirical">N: —</b><span>Minimum 10 skor valid per periode; target kuat 100+</span></div></article>
+            <article class="method-card"><div class="method-card-head"><h5>Probability Calibration</h5><span class="method-state conditional">Kalibrasi online</span></div><p>Temperature scaling pada probabilitas pasar, dengan shrinkage menuju baseline saat sampel terbatas.</p><div class="method-card-meta"><b data-method-n="calibration">N: —</b><span>Minimum 30 skor FT; target kuat 200+ serta evaluasi OOS</span></div></article>
+            <article class="method-card"><div class="method-card-head"><h5>Multinomial Logistic Regression</h5><span class="method-state diagnostic">Diagnostik</span></div><p>Model softmax 1X2 yang disimpan terpisah. Tidak dicampur ke prediksi utama.</p><div class="method-card-meta"><b data-method-n="logistic">N: —</b><span>Minimum 30 skor FT; target kuat 300+; diagnostik saja</span></div></article>
+            <article class="method-card"><div class="method-card-head"><h5>Gradient Boosting</h5><span class="method-state diagnostic">Diagnostik</span></div><p>Boosted decision stumps untuk pola nonlinier. Bukan XGBoost dan belum menjadi bobot ensemble utama.</p><div class="method-card-meta"><b data-method-n="boosting">N: —</b><span>Minimum 30 skor FT; target kuat 300+; diagnostik saja</span></div></article>
+          </div>
+        </div>
+        <div class="panel methodology-panel"><div class="panel-heading"><div><span class="eyebrow">EVALUATION POLICY</span><h4>Interpretasi dan batas evaluasi</h4></div></div><div class="methodology-notes"><p><b>1X2:</b> gunakan log loss, Brier score, accuracy, dan evaluasi per kelas. Bandingkan terhadap market baseline.</p><p><b>Skor/gol:</b> gunakan MAE dan RMSE gol, exact score rate, serta pemeriksaan konsistensi distribusi HT dan FT.</p><p><b>Validasi:</b> prediksi masa lalu hanya boleh memakai record yang sudah tervalidasi sebelum waktu prediksi. Jumlah baris historis tidak sama dengan jumlah prediksi out-of-sample.</p><p><b>Status aktif penuh:</b> belum diberikan hanya karena jumlah data melewati ambang. Harus ada hasil walk-forward yang memadai, tanpa leakage, dan konsisten pada beberapa metrik/periode.</p><p><b>Keterbatasan:</b> data yang disediakan API menjadi batas seluruh analisis. Sheet/kolom yang tidak dikirim API tidak dapat dibaca dari frontend.</p></div></div>
+      </section>
+
       <footer>Q-lay Probability <span>•</span> Incremental learning from validated match data</footer>
     </main>
   </div>
   <div class="toast-container position-fixed bottom-0 end-0 p-3"><div id="appToast" class="toast"><div class="toast-body" id="toastText"></div></div></div>
   <div class="modal fade" id="editModal" tabindex="-1"><div class="modal-dialog"><div class="modal-content"><div class="modal-header"><h5 class="modal-title">Perbaiki data validasi</h5><button class="btn-close" data-bs-dismiss="modal"></button></div><div class="modal-body"><input type="hidden" id="editId"><label class="form-label">Skor aktual HT</label><div class="score-inputs mb-3"><input class="form-control" id="editHtHome" type="number" min="0"><b>:</b><input class="form-control" id="editHtAway" type="number" min="0"></div><label class="form-label">Skor aktual FT</label><div class="score-inputs"><input class="form-control" id="editFtHome" type="number" min="0"><b>:</b><input class="form-control" id="editFtAway" type="number" min="0"></div></div><div class="modal-footer"><button class="btn btn-light" data-bs-dismiss="modal">Batal</button><button class="btn btn-primary" id="saveEditBtn">Simpan perubahan</button></div></div></div></div>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-  <script src="app.js?v=20261215-15"></script>
+  <script src="app.js?v=20261217-3"></script>
+  <script>
+    (() => {
+      const nav = document.querySelector('[data-page="methodology"]');
+      const title = document.getElementById('pageTitle');
+      const definitions = [
+        {key:'market',name:'Market Probability / De-vig',min:1,full:1,count:d=>d.odds},
+        {key:'poisson',name:'Poisson Score Model',min:30,full:150,count:d=>d.ft},
+        {key:'knn',name:'K-Nearest Neighbors',min:30,full:150,count:d=>d.ft},
+        {key:'dixon',name:'Dixon-Coles',min:20,full:100,count:d=>d.ft,extra:d=>d.low>=5,extraText:d=>`${d.low}/5 skor rendah minimum`},
+        {key:'empirical',name:'Empirical Score Frequency',min:10,full:100,count:d=>Math.min(d.ht,d.ft)},
+        {key:'calibration',name:'Probability Calibration',min:30,full:200,count:d=>d.ft},
+        {key:'logistic',name:'Multinomial Logistic Regression',min:30,full:300,count:d=>d.ft,diagnostic:true},
+        {key:'boosting',name:'Gradient Boosting',min:30,full:300,count:d=>d.ft,diagnostic:true}
+      ];
+      const update = () => {
+        if (typeof records === 'undefined' || !Array.isArray(records)) return;
+        const eligible = typeof learningSampleRecords === 'function' ? learningSampleRecords() : [];
+        const evaluated = typeof evaluationRecords === 'function' ? evaluationRecords() : [];
+        const validOdds = records.filter(r => typeof oddsRawTriplet === 'function' && oddsRawTriplet(r).every(v => Number.isFinite(v) && v > 1 && v < 1000)).length;
+        const ft = eligible.filter(r => typeof validScorePair === 'function' && validScorePair(r.actualFtHome,r.actualFtAway)).length;
+        const ht = eligible.filter(r => typeof validScorePair === 'function' && validScorePair(r.actualHtHome,r.actualHtAway)).length;
+        const low = eligible.filter(r => validScorePair(r.actualFtHome,r.actualFtAway) && Number(r.actualFtHome)<=1 && Number(r.actualFtAway)<=1).length;
+        const data = {odds:validOdds,ft,ht,low};
+        document.getElementById('methodTotal').textContent = records.length;
+        document.getElementById('methodEligible').textContent = eligible.length;
+        document.getElementById('methodEvaluated').textContent = evaluated.length;
+        definitions.forEach(def => {
+          const card = [...document.querySelectorAll('.method-card')].find(el => el.querySelector('h5')?.textContent.trim() === def.name);
+          if (!card) return;
+          const n = Math.max(0, Number(def.count(data)) || 0);
+          const halfway = Math.ceil(def.min / 2);
+          const ready = n >= def.min && (!def.extra || def.extra(data));
+          const partial = n >= halfway || (def.extra && n >= def.min && !def.extra(data));
+          const level = ready ? 'green' : partial ? 'yellow' : 'red';
+          const state = card.querySelector('.method-state');
+          if (state) {
+            state.className = `method-state readiness-${level}`;
+            state.textContent = ready ? (def.diagnostic ? 'Data cukup · diagnostik' : 'Data minimum terpenuhi') : partial ? 'Data sebagian' : 'Data kurang';
+          }
+          const meta = card.querySelector('.method-card-meta');
+          if (meta) {
+            let detail = `Sampel ${n} · minimum ${def.min} · target kuat ${def.full}`;
+            if (!ready && n < def.min) detail += ` · kurang ${Math.max(0,def.min-n)} data`;
+            if (def.extra) detail += ` · ${def.extraText(data)}`;
+            if (def.diagnostic) detail += ' · tidak masuk prediksi utama';
+            const old = meta.querySelector('.readiness-detail');
+            if (old) old.remove();
+            const span = document.createElement('span');
+            span.className = `readiness-detail readiness-text-${level}`;
+            span.textContent = detail;
+            meta.appendChild(span);
+          }
+          card.dataset.readiness = level;
+        });
+        document.querySelectorAll('.method-card').forEach(card => {
+          const state = card.querySelector('.method-state');
+          if (!state || card.dataset.readiness) return;
+          state.className = 'method-state readiness-red';
+          state.textContent = 'Tidak diterapkan';
+          const meta = card.querySelector('.method-card-meta');
+          if (meta) {
+            const detail = document.createElement('span');
+            detail.className = 'readiness-detail readiness-text-red';
+            detail.textContent = 'Belum ada implementasi frontend terverifikasi. Tidak diaktifkan hanya dengan menambah jumlah data.';
+            meta.appendChild(detail);
+          }
+          card.dataset.readiness = 'red';
+        });
+        const dixonGate = document.getElementById('dixonGate');
+        if (dixonGate) dixonGate.textContent = `FT eligible ${ft}/20 minimum; skor rendah ${low}/5 minimum.`;
+      };
+      nav?.addEventListener('click', () => { if (title) title.textContent = 'Metodologi & Kesiapan Model'; update(); });
+      const status = document.getElementById('modelStatus');
+      if (status && typeof MutationObserver !== 'undefined') new MutationObserver(update).observe(status, {childList:true,characterData:true,subtree:true});
+      document.addEventListener('DOMContentLoaded', update);
+      update();
+    })();
+  </script>
+
 </body>
 </html>
