@@ -275,7 +275,7 @@ function learnPredict(odds){
   const agreement=Math.max(0,1-entropy),confidence=Math.round(100*(.45*support+.25*neighborQuality+.30*agreement));
   return {oneXtwo:ensemble,ht:topHt,ft:topFt,bestFt:best,ftDistribution:ft,htDistribution:ht,confidence,neighbors:neighbors.length,neighborMatches:neighbors,allNeighborMatches:multiK.allNeighbors,knnPerK:multiK.perK,knnKValues:multiK.kValues,knnBacktest:kBacktest,temperature:calibrated.temperature,method:"Multi-K KNN (5/9/15/21/25/31/41/51) + Poisson + Boosted Trees + calibration"};
 }
-function pct(value){return Number.isFinite(Number(value))?(Number(value)*100).toFixed(1)+"%":"—";}
+function pct(value){if(value===null||value===undefined||value==="")return "—";const n=Number(value);return Number.isFinite(n)?(n*100).toFixed(1)+"%":"—";}
 function totalGoals(home,away){return Number(home)+Number(away);}
 function settlementOutcome(goals,line,side){
  const half=side==="over"?1:-1;
@@ -348,6 +348,27 @@ function handicapSettlementDistribution(distribution,homeLine,side){
  if(!mass)return null;
  Object.keys(out).forEach(key=>out[key]/=mass);
  return out;
+}
+function distributionOutcomeProbabilities(distribution){
+ const mass=(distribution||[]).reduce((sum,row)=>sum+(Number.isFinite(Number(row.p))&&Number(row.p)>=0?Number(row.p):0),0);
+ if(!mass)return null;
+ const p=[0,0,0];
+ distribution.forEach(row=>{const h=Number(row.home),a=Number(row.away),v=Number(row.p);if(!Number.isInteger(h)||!Number.isInteger(a)||!Number.isFinite(v)||v<0)return;p[h>a?0:h===a?1:2]+=v/mass;});
+ const sum=p.reduce((a,b)=>a+b,0);return sum>0?p.map(v=>v/sum):null;
+}
+function renderPeriodMarkets(distribution,period){
+ const label=period==='ht'?'HT':'FT';
+ const safeDistribution=Array.isArray(distribution)?distribution:[];
+ const outcomes=distributionOutcomeProbabilities(safeDistribution);
+ if(!outcomes)return `<div class="score-prob-section"><h6>${label} Markets</h6><p class="small text-secondary mb-0">Distribusi skor ${label} tidak tersedia; pasar turunan tidak dihitung.</p></div>`;
+ const lines=period==='ht'?[0.5,1,1.5,2,2.5]:[1.5,2,2.5,3,3.5,4.5];
+ const totalRows=lines.map(line=>{const d=totalSettlementDistribution(safeDistribution,line);if(!d)return `<tr><td>${line.toFixed(2)}</td><td colspan="4">Tidak tersedia</td></tr>`;const win=x=>x.over.fullWin+x.over.halfWin;const lose=x=>x.under.fullWin+x.under.halfWin;return `<tr><td>${line.toFixed(2)}</td><td>${pct(win(d))}</td><td>${pct(lose(d))}</td><td>${pct(d.over.push)}</td><td>${pct(d.under.push)}</td></tr>`;}).join('');
+ const handicapRows=handicapProjection(safeDistribution).map(row=>`<tr><td>${row.homeLine>0?'+':''}${row.homeLine.toFixed(2)}</td><td>${pct((row.home?.fullWin||0)+(row.home?.halfWin||0))}</td><td>${pct(row.home?.push||0)}</td><td>${pct((row.away?.fullWin||0)+(row.away?.halfWin||0))}</td><td>${pct(row.away?.push||0)}</td></tr>`).join('');
+ const btts=period==='ft'?(()=>{let yes=0,mass=0;safeDistribution.forEach(row=>{const p=Number(row.p),h=Number(row.home),a=Number(row.away);if(Number.isFinite(p)&&p>=0&&Number.isInteger(h)&&Number.isInteger(a)){mass+=p;if(h>0&&a>0)yes+=p;}});return mass?{yes:yes/mass,no:1-yes/mass}:null;})():null;
+ return `<div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">${label} 1X2</span><h6>Probabilitas hasil ${label}</h6></div><strong>Distribusi skor ${label}</strong></div><div class="probability-grid"><div class="probability-card"><span>HOME WIN</span><b>${pct(outcomes[0])}</b></div><div class="probability-card"><span>DRAW</span><b>${pct(outcomes[1])}</b></div><div class="probability-card"><span>AWAY WIN</span><b>${pct(outcomes[2])}</b></div></div><p class="small text-secondary">Probabilitas dijumlahkan dari seluruh distribusi skor ${label} yang valid, bukan skor modal.</p></div>
+ <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">${label} OVER / UNDER</span><h6>Probabilitas settlement total gol ${label}</h6></div></div><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Garis</th><th>Over menang</th><th>Under menang</th><th>Over push</th><th>Under push</th></tr></thead><tbody>${totalRows}</tbody></table></div><p class="small text-secondary">Garis bulat menampilkan kemungkinan push. Garis setengah tidak memiliki push. Peluang menang memasukkan setengah menang pada garis quarter.</p></div>
+ <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">${label} ASIAN HANDICAP</span><h6>Settlement handicap dari distribusi margin ${label}</h6></div></div><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Home line</th><th>Home menang</th><th>Home push</th><th>Away menang</th><th>Away push</th></tr></thead><tbody>${handicapRows}</tbody></table></div></div>
+ ${btts?`<div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">FULL TIME BTTS</span><h6>Kedua tim mencetak gol</h6></div></div><div class="probability-grid"><div class="probability-card"><span>BTTS YES</span><b>${pct(btts.yes)}</b></div><div class="probability-card"><span>BTTS NO</span><b>${pct(btts.no)}</b></div></div><p class="small text-secondary">Dihitung dari distribusi skor FT yang sama dengan proyeksi FT dan 1X2.</p></div>`:''}`;
 }
 function renderAsianHandicaps(distribution){
  const rows=handicapProjection(distribution);
@@ -455,10 +476,28 @@ function renderDiagnosticModels(pred){
 }
 $("predictionForm").addEventListener("submit",async e=>{
  e.preventDefault();
+ const submitButton=$("predictBtn");
+ if(submitButton.disabled)return;
+ const originalButton=submitButton.innerHTML;
+ submitButton.disabled=true;
+ submitButton.innerHTML='<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Menghitung proyeksi…';
+ try {
  const home=$("homeTeam").value.trim(),away=$("awayTeam").value.trim(),h=+$("oddHome").value,d=+$("oddDraw").value,a=+$("oddAway").value;
+ if(!home||!away)return notify("Nama kedua tim wajib diisi.");
  if(home.toLowerCase()===away.toLowerCase())return notify("Nama tim home dan away harus berbeda.");
- if([h,d,a].some(x=>!Number.isFinite(x)||x<=1))return notify("Semua odds harus lebih besar dari 1.00.");
- if(!(await loadData()))return;
+ if(![h,d,a].every(x=>Number.isFinite(x)&&x>1))return notify("Semua odds harus lebih besar dari 1.00.");
+ if(!$("matchDate").value)return notify("Tanggal pertandingan wajib diisi.");
+ // Q-Lay is online-only: a fresh successful read from the Google Spreadsheet API
+ // is required before using historical learning records for any projection.
+ const refreshed=await loadData();
+ if(!refreshed){
+   pendingPrediction=null;
+   const output=$("predictionOutput");
+   output.classList.remove("d-none");
+   output.innerHTML='<div class="alert alert-warning mb-0"><b>Proyeksi dibatalkan.</b><br>Q-Lay berjalan online dan wajib terhubung ke Google Spreadsheet melalui Apps Script. Tidak ada prediksi offline atau fallback dari XLSX lokal.</div>';
+   return;
+ }
+ pendingPrediction=null;
  const probs=normalizedOdds(h,d,a),asOf=localTimestampWita(),historical=predictionTrainingRecords(asOf),pred=learnPredict(probs,[h,d,a],asOf),oddsCluster=smartOddsClassification([h,d,a],historical,.05);
  const scenario=pred.coherentScenario||{ht:pred.ht[0],ft:pred.bestFt};
  const scenarioTotal=totalGoals(scenario.ft.home,scenario.ft.away),likelyTotal=mostLikelyTotal(pred.ftDistribution),model25=totalSettlementDistribution(pred.ftDistribution,2.5),signal=dominantSignal(model25);
@@ -487,7 +526,7 @@ $("predictionForm").addEventListener("submit",async e=>{
       multinomialLogistic:pred.logisticProbabilities,
       gradientBoosting:pred.boostedProbabilities
     },
-    calibration:{method:"Shrunk multiclass temperature calibration",temperature:pred.temperature,unshrunkTemperature:pred.calibrationRawTemperature,samples:pred.calibrationSamples},
+    calibration:{method:"Shrunk multiclass temperature calibration",temperature:pred.temperature,unshrunkTemperature:pred.calibrationRawTemperature,samples:pred.calibrationSamples,active:pred.calibrationActive},
     confidence:pred.confidence,
     method:pred.method,
     temperature:pred.temperature,
@@ -498,7 +537,7 @@ $("predictionForm").addEventListener("submit",async e=>{
   snapshot.learning.samples=pred.learningSamples;
   snapshot.methodContributions={
     market:{status:"aktif · acuan utama",role:"De-vigged 1X2 market baseline"},
-    calibration:{status:"aktif · learning online",role:"Temperature fitted on prior validated market/outcome pairs and shrunk toward no adjustment"},
+    calibration:{status:pred.calibrationActive?"aktif · minimum sampel terpenuhi":"nonaktif · memakai baseline tanpa penyesuaian",role:"Temperature fitted only after at least 30 prior validated market/outcome pairs; shrunk toward no adjustment"},
     knn:{status:"aktif · diagnostic dan score prior",role:"Odds-similarity benchmark; not blended into primary 1X2"},
     poisson:{status:"aktif untuk distribusi skor",role:"Market-fitted goal rates combined with weighted validated scores"},
     scoreAlignment:{status:"aktif",role:"FT score distribution is rescaled to match final 1X2 probabilities"},
@@ -512,11 +551,12 @@ $("predictionForm").addEventListener("submit",async e=>{
  <div class="probability-grid"><div class="probability-card"><span>HOME WIN</span><b>${pct(pred.oneXtwo[0])}</b></div><div class="probability-card"><span>DRAW</span><b>${pct(pred.oneXtwo[1])}</b></div><div class="probability-card"><span>AWAY WIN</span><b>${pct(pred.oneXtwo[2])}</b></div></div>
  <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">HALF TIME</span><h6>Top 5 probabilitas skor HT (marginal)</h6></div><strong>Skenario ${scoreLabel(scenario.ht)}</strong></div>${scoreList(pred.ht)}</div>
  <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">FULL TIME</span><h6>Top 5 probabilitas skor FT (marginal)</h6></div><strong>Skenario ${scoreLabel(scenario.ft)}</strong></div>${scoreList(pred.ft)}</div>
+ ${renderPeriodMarkets(pred.htDistribution,"ht")}
+ ${renderPeriodMarkets(pred.ftDistribution,"ft")}
  ${renderDiagnosticModels(pred)}
  ${renderOddsNeighborTendencies(pred.neighborMatches)}
  ${renderPredictedScoreAnalysis(pred)}
  ${renderMatchFlowSummary(pred)}
- ${renderAsianHandicaps(pred.ftDistribution)}
  <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">TOTAL GOALS</span><h6>Total gol FT paling mungkin</h6></div><strong>${likelyTotal?`${likelyTotal.goals} gol · ${pct(likelyTotal.p)} total tepat`:"Data belum tersedia"}</strong></div><p class="small text-secondary">Probabilitas dihitung dari seluruh distribusi skor FT. Total gol paling mungkin berbeda maknanya dari skor persis FT paling mungkin.</p></div>
   ${renderAsianTotals(pred.ftDistribution,pred.neighborMatches)}
  ${renderTotalGoalsConclusion(pred.ftDistribution,pred.neighborMatches)}
@@ -525,11 +565,39 @@ $("predictionForm").addEventListener("submit",async e=>{
  <div class="small text-secondary mt-2">${pred.knnBacktest.sample?`Walk-forward memakai record yang sudah tervalidasi sebelum waktu prediksi; hasil pada tanggal yang sama ikut tersedia setelah tervalidasi.`:"Backtest KNN menunggu arsip prediksi yang memiliki snapshot odds dan waktu pembuatan sebelum hasil tervalidasi."} K kandidat: ${pred.knnKValues.join(", ")}. KNN K terbaik berdasarkan Brier Score: ${pred.knnBacktest.bestK.join(", ")||"belum tersedia"}. Sampel KNN backtest: ${pred.knnBacktest.sample}. Nilai kosong berarti belum ada bukti evaluasi, bukan skor 0 atau model terbaik.</div>
  <div class="table-responsive mt-2"><table class="table table-sm"><thead><tr><th>K</th><th>Pred H</th><th>Pred X</th><th>Pred A</th><th>Backtest Accuracy</th><th>Brier</th><th>Log Loss</th></tr></thead><tbody>${pred.knnKValues.map((k,i)=>{const m=pred.knnBacktest.metrics.find(x=>x.k===k),p=pred.knnPerK[i];return `<tr><td>${k}</td><td>${pct(p[0])}</td><td>${pct(p[1])}</td><td>${pct(p[2])}</td><td>${m&&m.n?(m.accuracy*100).toFixed(1)+"%":"—"}</td><td>${m&&m.n?m.brier.toFixed(3):"—"}</td><td>${m&&m.n?m.logLoss.toFixed(3):"—"}</td></tr>`;}).join("")}</tbody></table></div>
  <div class="table-responsive mt-2"><table class="table table-sm"><thead><tr><th>Model 1X2</th><th>n</th><th>Akurasi</th><th>Brier</th><th>Log Loss</th></tr></thead><tbody>${pred.knnBacktest.benchmarks.map(model=>`<tr><td>${esc(model.label)}</td><td>${model.n}</td><td>${model.n?(model.accuracy*100).toFixed(1)+"%":"—"}</td><td>${model.n?model.brier.toFixed(3):"—"}</td><td>${model.n?model.logLoss.toFixed(3):"—"}</td></tr>`).join("")}</tbody></table></div>
- <div class="small text-secondary mt-2"><b>Metode aktif:</b> 1X2 memakai odds pasar tanpa margin sebagai baseline dan temperature calibration yang di-shrink berdasarkan hasil validasi sebelumnya. KNN dan clustering odds menjadi pembanding serta prior skor, bukan campuran 1X2 yang belum terbukti. Skor HT/FT berasal dari distribusi Poisson + skor validasi berbobot; distribusi FT diselaraskan dengan peluang 1X2 akhir. Learning menggunakan ${pred.learningSamples} record dengan waktu validasi sebelum waktu prediksi, termasuk tanggal pertandingan yang sama jika sudah tervalidasi. Calibration temperature: ${pred.temperature.toFixed(3)} dari ${pred.calibrationSamples} sampel. Confidence adalah indikator dukungan model, bukan probabilitas hasil.</div>
+ <div class="small text-secondary mt-2"><b>Metode aktif:</b> 1X2 memakai odds pasar tanpa margin sebagai baseline. Temperature calibration hanya aktif setelah minimal 30 sampel tervalidasi; di bawah ambang, model memakai baseline tanpa penyesuaian. KNN dan clustering odds menjadi pembanding serta prior skor, bukan campuran 1X2 yang belum terbukti. Skor HT/FT berasal dari distribusi Poisson + skor validasi berbobot; distribusi FT diselaraskan dengan peluang 1X2 akhir. Learning menggunakan ${pred.learningSamples} record dengan waktu validasi sebelum waktu prediksi, termasuk tanggal pertandingan yang sama jika sudah tervalidasi. Calibration temperature: ${pred.temperature.toFixed(3)} dari ${pred.calibrationSamples} sampel. Confidence adalah indikator dukungan model, bukan probabilitas hasil.</div>
  <button class="btn btn-primary" id="savePredictionBtn"><i class="bi bi-database-add"></i> Simpan ke dataset</button>`;
  $("savePredictionBtn").addEventListener("click",savePrediction);
+
+ } catch(error) {
+   console.error("Gagal membuat proyeksi skor Q-Lay:",error);
+   pendingPrediction=null;
+   const output=$("predictionOutput");
+   output.classList.remove("d-none");
+   output.innerHTML=`<div class="alert alert-danger mb-0"><b>Proyeksi gagal dihitung.</b><br>${esc(error?.message||"Terjadi kesalahan yang tidak diketahui.")}<div class="small mt-1">Periksa input dan Console browser untuk detail teknis.</div></div>`;
+   notify(`Proyeksi gagal: ${error?.message||"kesalahan tidak diketahui"}`);
+ } finally {
+   submitButton.disabled=false;
+   submitButton.innerHTML=originalButton;
+ }
 });
-async function savePrediction(){if(!pendingPrediction)return;if(!(await loadData()))return;const duplicate=records.some(r=>sameDayFixture(r,pendingPrediction));if(duplicate)return notify("Pertandingan dengan tanggal kickoff dan pasangan tim yang sama sudah tercatat, termasuk jika urutan Home/Away berbeda. Pertemuan pada tanggal berbeda tetap diperbolehkan.");try{await callApi("create",{record:pendingPrediction});notify("Prediksi tersimpan ke dataset.");pendingPrediction=null;$("predictionOutput").classList.add("d-none");$("predictionForm").reset();setDate();await loadData();}catch(e){notify(e.message);}}
+async function savePrediction(){
+ if(!pendingPrediction)return notify("Buat proyeksi terlebih dahulu sebelum menyimpan.");
+ const button=$("savePredictionBtn");if(button?.disabled)return;
+ if(button){button.disabled=true;button.textContent="Menyimpan…";}
+ const recordToSave={...pendingPrediction};
+ try{
+  // Require a successful online read before duplicate checking and saving.
+  const refreshed=await loadData();
+  if(!refreshed)throw new Error("Tidak dapat membaca Google Spreadsheet. Penyimpanan dibatalkan; periksa koneksi dan deployment Apps Script.");
+  const duplicate=records.some(r=>sameDayFixture(r,recordToSave));
+  if(duplicate)return notify("Pertandingan dengan tanggal kickoff dan pasangan tim yang sama sudah tercatat, termasuk jika urutan Home/Away berbeda. Pertemuan pada tanggal berbeda tetap diperbolehkan.");
+  await callApi("create",{record:recordToSave});
+  notify("Prediksi tersimpan ke dataset dan siap menunggu validasi.");
+  pendingPrediction=null;$("predictionOutput").classList.add("d-none");$("predictionForm").reset();setDate();await loadData();
+ }catch(e){console.error("Gagal menyimpan proyeksi Q-Lay:",e);notify(`Gagal menyimpan prediksi: ${e.message}`);}
+ finally{if(button){button.disabled=false;button.innerHTML='<i class="bi bi-database-add"></i> Simpan ke dataset';}}
+}
 function formatOdds(r){const vals=[r.oddHome,r.oddDraw,r.oddAway].map(parseNumeric);return vals.every(v=>v!==null&&v>1)?vals.map(v=>v.toFixed(2)).join(" / "):"— / — / —";}
 function statusBadge(r){return `<span class="status-pill ${r.status==="validated"?"status-validated":"status-pending"}">${r.status==="validated"?"Tervalidasi":"Menunggu"}</span>`;}
 function matchName(r){return `<span class="team-cell">${esc(r.homeTeam)} - ${esc(r.awayTeam)}</span>`;}
@@ -1388,6 +1456,7 @@ function qlayHistoricalWeight(distanceValue, bandwidth = 0.20) {
 }
 
 function qlayAllNeighbors(targetOdds, training) {
+  if (!Array.isArray(training) || training.length < 30) return [];
   return training
     .map(r => ({
       r,
@@ -1452,7 +1521,7 @@ function qlayApplyTemperature(probabilities, temperature) {
 
 function qlayFitMarketTemperature(training) {
   const samples=training.filter(r=>validScorePair(r.actualFtHome,r.actualFtAway)&&oddsFeatures(r).length===3);
-  if(!samples.length)return {temperature:1,rawTemperature:1,samples:0};
+  if(samples.length<30)return {temperature:1,rawTemperature:1,samples:samples.length,active:false,reason:"Minimum 30 validated FT samples required"};
   let best={loss:Infinity,temperature:1};
   for(let temperature=.65;temperature<=1.5001;temperature+=.025){
     let loss=0;
@@ -1536,7 +1605,7 @@ function qlayEmpiricalScores(neighbors, period = "ft") {
  * Empirical influence increases with locally weighted score evidence.
  */
 function qlayScoreDistribution(poissonRows, empirical) {
-  if (!empirical.total) return poissonRows;
+  if (!empirical.total || (empirical.sampleCount || 0) < 10) return poissonRows;
 
   const empiricalEvidence = Math.min(
     empirical.effectiveSampleSize,
@@ -2079,6 +2148,7 @@ function learnPredict(odds, rawOdds = null, asOf = null) {
 
     temperature: calibration.temperature,
     calibrationSamples:calibration.samples,
+    calibrationActive:calibration.active !== false && calibration.samples >= 30,
     calibrationRawTemperature:calibration.rawTemperature,
     marketProbabilities:odds,
     knnProbabilities:multiK.probabilities,
