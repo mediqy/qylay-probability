@@ -47,7 +47,7 @@ function parseNumeric(value){
  const match=s.match(/[-+]?(?:\d+\.?\d*|\.\d+)/);if(!match)return null;
  const n=Number(match[0]);return Number.isFinite(n)?n:null;
 }
-async function loadData(){try{const res=await callApi("list");records=(res.records||[]).map(normalizeRecord);$("modelStatus").textContent=`${learningSampleRecords().length} data pembelajaran tervalidasi`;$("modelStatus").parentElement.querySelector(".status-dot").style.background="#50c58a";renderAll();}catch(e){$("modelStatus").textContent="Belum terhubung";notify(e.message);}}
+
 function normalizedOdds(h,d,a){const raw=[1/h,1/d,1/a],sum=raw.reduce((x,y)=>x+y,0);return raw.map(x=>x/sum);}
 function poisson(lambda,k){let p=Math.exp(-lambda);for(let i=1;i<=k;i++)p*=lambda/i;return p;}
 function scoreMatrix(lh,la,max=null){
@@ -76,19 +76,7 @@ function oddsClusterClass(home,draw,away){
 function empiricalDistribution(neighbors,period){const counts=new Map();let total=0;neighbors.forEach(({r,d})=>{const rawH=period==="ht"?r.actualHtHome:r.actualFtHome,rawA=period==="ht"?r.actualHtAway:r.actualFtAway;if(rawH===""||rawA===""||rawH==null||rawA==null)return;const hh=Number(rawH),aa=Number(rawA);if(!Number.isFinite(hh)||!Number.isFinite(aa))return;const w=1/(d*d+.0025);const key=`${hh}-${aa}`;counts.set(key,(counts.get(key)||0)+w);total+=w;});return {counts,total};}
 function blendDistribution(base,empirical,blend){const keys=new Set([...base.map(x=>`${x.home}-${x.away}`),...empirical.counts.keys()]);const baseMap=new Map(base.map(x=>[`${x.home}-${x.away}`,x.p]));let out=[...keys].map(key=>{const [home,away]=key.split("-").map(Number);const ep=empirical.total?(empirical.counts.get(key)||0)/empirical.total:0;return {home,away,p:(baseMap.get(key)||0)*(1-blend)+ep*blend};});const sum=out.reduce((s,x)=>s+x.p,0)||1;out.forEach(x=>x.p/=sum);return out.sort((a,b)=>b.p-a.p);}
 function outcomeIndex(r){return +r.actualFtHome>+r.actualFtAway?0:+r.actualFtHome===+r.actualFtAway?1:2;}
-function oddsFeatures(r){
- const snapshotMarket=snapshotFor(r)?.odds?.implied;
- const marketSnapshot=Array.isArray(snapshotMarket)?snapshotMarket:snapshotMarket?[snapshotMarket.home,snapshotMarket.draw,snapshotMarket.away]:null;
- const probabilityCandidates=[marketSnapshot,[r.oddsPHome,r.oddsPDraw,r.oddsPAway]];
- for(const candidate of probabilityCandidates){
-  if(!Array.isArray(candidate)||candidate.length!==3)continue;
-  const values=candidate.map(Number),sum=values.reduce((a,b)=>a+b,0);
-  if(values.every(v=>Number.isFinite(v)&&v>0&&v<=1)&&sum>0)return values.map(v=>v/sum);
- }
- const raw=oddsRawTriplet(r);
- if(raw.length===3&&raw.every(v=>Number.isFinite(v)&&v>1))return normalizedOdds(...raw);
- return [];
-}
+
 function softmax(v){const m=Math.max(...v),e=v.map(x=>Math.exp(x-m)),sum=e.reduce((a,b)=>a+b,0)||1;return e.map(x=>x/sum);}
 function fitBoostedStumps(training,rounds=45){
   if(training.length<8)return null;
@@ -255,26 +243,7 @@ function smartOddsClassification(rawOdds,training,tolerance=.05){
  const confidence=n?Math.round(Math.min(100,(n/(n+20))*100*(1-entropy*.55))):0;
  return {matches,counts,prob,n,top,entropy,confidence,tolerance,mode};
 }
-function learnPredict(odds){
-  const trained=learningSampleRecords(),kBacktest=backtestKValues(trained),multiK=multiKnnPrediction(odds,trained,kBacktest);
-  const neighbors=multiK.neighbors;
-  const impliedRates=fitGoalRates(odds);let rates={...impliedRates};
-  if(neighbors.length){let sh=0,sa=0,sw=0;neighbors.forEach(({r,d})=>{const w=1/(d*d+.0025);sh+=w*Number(r.actualFtHome);sa+=w*Number(r.actualFtAway);sw+=w;});if(sw){const strength=Math.min(.65,neighbors.length/(neighbors.length+12)*.7);rates.home=Math.max(.2,Math.min(4,(1-strength)*impliedRates.home+strength*sh/sw));rates.away=Math.max(.2,Math.min(4,(1-strength)*impliedRates.away+strength*sa/sw));}}
-  const poissonMatrix=scoreMatrix(rates.home,rates.away),poissonOutcome=outcomeProb(poissonMatrix);
-  const knnProb=multiK.probabilities;
-  const boostModel=fitBoostedStumps(trained),boostProb=predictBoosted(boostModel,odds)||odds;
-  let weights=trained.length>=8?[.35,.35,.30]:trained.length?[.48,.42,.10]:[0,1,0];
-  let ensemble=odds.map((_,i)=>weights[0]*knnProb[i]+weights[1]*poissonOutcome[i]+weights[2]*boostProb[i]);
-  const calibrated=calibrateTemperature(ensemble,trained);ensemble=calibrated.probabilities;
-  const ftEmp=empiricalDistribution(neighbors,"ft"),htEmp=empiricalDistribution(neighbors,"ht");
-  const blend=Math.min(.65,trained.length/(trained.length+14)*.72);
-  const ft=blendDistribution(poissonMatrix,ftEmp,blend),ht=blendDistribution(scoreMatrix(rates.home*.44,rates.away*.44,6),htEmp,blend);
-  const topFt=ft.slice(0,5),topHt=ht.slice(0,5),best=topFt[0];
-  const maxProb=Math.max(...ensemble),entropy=ensemble.reduce((s,v)=>s+(v>0?-v*Math.log(v):0),0)/Math.log(3);
-  const support=Math.min(1,trained.length/100),neighborQuality=neighbors.length?Math.max(0,1-(neighbors[0]?.d||1)):0;
-  const agreement=Math.max(0,1-entropy),confidence=Math.round(100*(.45*support+.25*neighborQuality+.30*agreement));
-  return {oneXtwo:ensemble,ht:topHt,ft:topFt,bestFt:best,ftDistribution:ft,htDistribution:ht,confidence,neighbors:neighbors.length,neighborMatches:neighbors,allNeighborMatches:multiK.allNeighbors,knnPerK:multiK.perK,knnKValues:multiK.kValues,knnBacktest:kBacktest,temperature:calibrated.temperature,method:"Multi-K KNN (5/9/15/21/25/31/41/51) + Poisson + Boosted Trees + calibration"};
-}
+
 function pct(value){if(value===null||value===undefined||value==="")return "—";const n=Number(value);return Number.isFinite(n)?(n*100).toFixed(1)+"%":"—";}
 function totalGoals(home,away){return Number(home)+Number(away);}
 function settlementOutcome(goals,line,side){
@@ -364,11 +333,11 @@ function renderPeriodMarkets(distribution,period){
  const lines=period==='ht'?[0.5,1,1.5,2,2.5]:[1.5,2,2.5,3,3.5,4.5];
  const totalRows=lines.map(line=>{const d=totalSettlementDistribution(safeDistribution,line);if(!d)return `<tr><td>${line.toFixed(2)}</td><td colspan="4">Tidak tersedia</td></tr>`;const win=x=>x.over.fullWin+x.over.halfWin;const lose=x=>x.under.fullWin+x.under.halfWin;return `<tr><td>${line.toFixed(2)}</td><td>${pct(win(d))}</td><td>${pct(lose(d))}</td><td>${pct(d.over.push)}</td><td>${pct(d.under.push)}</td></tr>`;}).join('');
  const handicapRows=handicapProjection(safeDistribution).map(row=>`<tr><td>${row.homeLine>0?'+':''}${row.homeLine.toFixed(2)}</td><td>${pct((row.home?.fullWin||0)+(row.home?.halfWin||0))}</td><td>${pct(row.home?.push||0)}</td><td>${pct((row.away?.fullWin||0)+(row.away?.halfWin||0))}</td><td>${pct(row.away?.push||0)}</td></tr>`).join('');
- const btts=period==='ft'?(()=>{let yes=0,mass=0;safeDistribution.forEach(row=>{const p=Number(row.p),h=Number(row.home),a=Number(row.away);if(Number.isFinite(p)&&p>=0&&Number.isInteger(h)&&Number.isInteger(a)){mass+=p;if(h>0&&a>0)yes+=p;}});return mass?{yes:yes/mass,no:1-yes/mass}:null;})():null;
+ const btts=(()=>{let yes=0,mass=0;safeDistribution.forEach(row=>{const p=Number(row.p),h=Number(row.home),a=Number(row.away);if(Number.isFinite(p)&&p>=0&&Number.isInteger(h)&&Number.isInteger(a)){mass+=p;if(h>0&&a>0)yes+=p;}});return mass?{yes:yes/mass,no:1-yes/mass}:null;})();
  return `<div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">${label} 1X2</span><h6>Probabilitas hasil ${label}</h6></div><strong>Distribusi skor ${label}</strong></div><div class="probability-grid"><div class="probability-card"><span>HOME WIN</span><b>${pct(outcomes[0])}</b></div><div class="probability-card"><span>DRAW</span><b>${pct(outcomes[1])}</b></div><div class="probability-card"><span>AWAY WIN</span><b>${pct(outcomes[2])}</b></div></div><p class="small text-secondary">Probabilitas dijumlahkan dari seluruh distribusi skor ${label} yang valid, bukan skor modal.</p></div>
  <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">${label} OVER / UNDER</span><h6>Probabilitas settlement total gol ${label}</h6></div></div><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Garis</th><th>Over menang</th><th>Under menang</th><th>Over push</th><th>Under push</th></tr></thead><tbody>${totalRows}</tbody></table></div><p class="small text-secondary">Garis bulat menampilkan kemungkinan push. Garis setengah tidak memiliki push. Peluang menang memasukkan setengah menang pada garis quarter.</p></div>
  <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">${label} ASIAN HANDICAP</span><h6>Settlement handicap dari distribusi margin ${label}</h6></div></div><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Home line</th><th>Home menang</th><th>Home push</th><th>Away menang</th><th>Away push</th></tr></thead><tbody>${handicapRows}</tbody></table></div></div>
- ${btts?`<div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">FULL TIME BTTS</span><h6>Kedua tim mencetak gol</h6></div></div><div class="probability-grid"><div class="probability-card"><span>BTTS YES</span><b>${pct(btts.yes)}</b></div><div class="probability-card"><span>BTTS NO</span><b>${pct(btts.no)}</b></div></div><p class="small text-secondary">Dihitung dari distribusi skor FT yang sama dengan proyeksi FT dan 1X2.</p></div>`:''}`;
+ ${btts?`<div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">${label} BTTS</span><h6>Kedua tim mencetak gol ${label}</h6></div></div><div class="probability-grid"><div class="probability-card"><span>BTTS YES</span><b>${pct(btts.yes)}</b></div><div class="probability-card"><span>BTTS NO</span><b>${pct(btts.no)}</b></div></div><p class="small text-secondary">Dihitung dari distribusi skor ${label} yang sama dengan proyeksi ${label} dan pasar turunannya.</p></div>`:''}`;
 }
 function renderAsianHandicaps(distribution){
  const rows=handicapProjection(distribution);
@@ -517,7 +486,14 @@ $("predictionForm").addEventListener("submit",async e=>{
     asianTotal:{model:Object.fromEntries(TOTAL_LINES.map(line=>[line,totalSettlementDistribution(pred.ftDistribution,line)])),knn:Object.fromEntries(TOTAL_LINES.map(line=>[line,knnTotalDistribution(pred.neighborMatches,line)]))},
     asianHandicap:handicapProjection(pred.ftDistribution),
     asianHandicapMain:mainHandicapProjection(pred.ftDistribution),
-    scoreLearning:{ht:pred.htGoalRates.correction,ft:pred.goalRates.correction,validatedOnly:true},
+    scoreLearning:{
+      ht:pred.htGoalRates.correction,
+      ft:pred.goalRates.correction,
+      validatedOnly:true,
+      selection:"five closest valid odds neighbors per score period",
+      nearestHt:(pred.scoreNeighborMatches?.ht||[]).map(({r,d})=>({id:r.id,distance:d,actualHtHome:Number(r.actualHtHome),actualHtAway:Number(r.actualHtAway)})),
+      nearestFt:(pred.scoreNeighborMatches?.ft||[]).map(({r,d})=>({id:r.id,distance:d,actualFtHome:Number(r.actualFtHome),actualFtAway:Number(r.actualFtAway)}))
+    },
     knn:{neighborCount:pred.neighbors,neighbors:pred.neighborMatches.map(({r,d})=>({id:r.id,distance:d,actualFtHome:Number(r.actualFtHome),actualFtAway:Number(r.actualFtAway)})),weighting:"Gaussian odds-distance kernel with effective-sample shrinkage",kValues:pred.knnKValues,backtest:pred.knnBacktest.metrics,backtestBenchmarks:pred.knnBacktest.benchmarks,backtestSample:pred.knnBacktest.sample,bestK:pred.knnBacktest.bestK,perKProbabilities:pred.knnPerK},
     probabilityModels:{
       market:{home:probs[0],draw:probs[1],away:probs[2]},
@@ -549,8 +525,8 @@ $("predictionForm").addEventListener("submit",async e=>{
  const out=$("predictionOutput");out.classList.remove("d-none");
  out.innerHTML=`<h5><i class="bi bi-stars"></i> Proyeksi: ${esc(home)} vs ${esc(away)}</h5>
  <div class="probability-grid"><div class="probability-card"><span>HOME WIN</span><b>${pct(pred.oneXtwo[0])}</b></div><div class="probability-card"><span>DRAW</span><b>${pct(pred.oneXtwo[1])}</b></div><div class="probability-card"><span>AWAY WIN</span><b>${pct(pred.oneXtwo[2])}</b></div></div>
- <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">HALF TIME</span><h6>Top 5 probabilitas skor HT (marginal)</h6></div><strong>Skenario ${scoreLabel(scenario.ht)}</strong></div>${scoreList(pred.ht)}</div>
- <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">FULL TIME</span><h6>Top 5 probabilitas skor FT (marginal)</h6></div><strong>Skenario ${scoreLabel(scenario.ft)}</strong></div>${scoreList(pred.ft)}</div>
+ <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">HALF TIME</span><h6>Top 5 probabilitas skor HT (marginal · prior 5 tetangga terdekat)</h6></div><strong>Skenario ${scoreLabel(scenario.ht)}</strong></div>${scoreList(pred.ht)}</div>
+ <div class="score-prob-section"><div class="score-section-head"><div><span class="eyebrow">FULL TIME</span><h6>Top 5 probabilitas skor FT (marginal · prior 5 tetangga terdekat)</h6></div><strong>Skenario ${scoreLabel(scenario.ft)}</strong></div>${scoreList(pred.ft)}</div>
  ${renderPeriodMarkets(pred.htDistribution,"ht")}
  ${renderPeriodMarkets(pred.ftDistribution,"ft")}
  ${renderDiagnosticModels(pred)}
@@ -565,7 +541,7 @@ $("predictionForm").addEventListener("submit",async e=>{
  <div class="small text-secondary mt-2">${pred.knnBacktest.sample?`Walk-forward memakai record yang sudah tervalidasi sebelum waktu prediksi; hasil pada tanggal yang sama ikut tersedia setelah tervalidasi.`:"Backtest KNN menunggu arsip prediksi yang memiliki snapshot odds dan waktu pembuatan sebelum hasil tervalidasi."} K kandidat: ${pred.knnKValues.join(", ")}. KNN K terbaik berdasarkan Brier Score: ${pred.knnBacktest.bestK.join(", ")||"belum tersedia"}. Sampel KNN backtest: ${pred.knnBacktest.sample}. Nilai kosong berarti belum ada bukti evaluasi, bukan skor 0 atau model terbaik.</div>
  <div class="table-responsive mt-2"><table class="table table-sm"><thead><tr><th>K</th><th>Pred H</th><th>Pred X</th><th>Pred A</th><th>Backtest Accuracy</th><th>Brier</th><th>Log Loss</th></tr></thead><tbody>${pred.knnKValues.map((k,i)=>{const m=pred.knnBacktest.metrics.find(x=>x.k===k),p=pred.knnPerK[i];return `<tr><td>${k}</td><td>${pct(p[0])}</td><td>${pct(p[1])}</td><td>${pct(p[2])}</td><td>${m&&m.n?(m.accuracy*100).toFixed(1)+"%":"—"}</td><td>${m&&m.n?m.brier.toFixed(3):"—"}</td><td>${m&&m.n?m.logLoss.toFixed(3):"—"}</td></tr>`;}).join("")}</tbody></table></div>
  <div class="table-responsive mt-2"><table class="table table-sm"><thead><tr><th>Model 1X2</th><th>n</th><th>Akurasi</th><th>Brier</th><th>Log Loss</th></tr></thead><tbody>${pred.knnBacktest.benchmarks.map(model=>`<tr><td>${esc(model.label)}</td><td>${model.n}</td><td>${model.n?(model.accuracy*100).toFixed(1)+"%":"—"}</td><td>${model.n?model.brier.toFixed(3):"—"}</td><td>${model.n?model.logLoss.toFixed(3):"—"}</td></tr>`).join("")}</tbody></table></div>
- <div class="small text-secondary mt-2"><b>Metode aktif:</b> 1X2 memakai odds pasar tanpa margin sebagai baseline. Temperature calibration hanya aktif setelah minimal 30 sampel tervalidasi; di bawah ambang, model memakai baseline tanpa penyesuaian. KNN dan clustering odds menjadi pembanding serta prior skor, bukan campuran 1X2 yang belum terbukti. Skor HT/FT berasal dari distribusi Poisson + skor validasi berbobot; distribusi FT diselaraskan dengan peluang 1X2 akhir. Learning menggunakan ${pred.learningSamples} record dengan waktu validasi sebelum waktu prediksi, termasuk tanggal pertandingan yang sama jika sudah tervalidasi. Calibration temperature: ${pred.temperature.toFixed(3)} dari ${pred.calibrationSamples} sampel. Confidence adalah indikator dukungan model, bukan probabilitas hasil.</div>
+ <div class="small text-secondary mt-2"><b>Metode aktif:</b> 1X2 memakai odds pasar tanpa margin sebagai baseline. Temperature calibration hanya aktif setelah minimal 30 sampel tervalidasi; di bawah ambang, model memakai baseline tanpa penyesuaian. KNN dan clustering odds menjadi pembanding serta prior skor, bukan campuran 1X2 yang belum terbukti. Skor HT/FT berasal dari distribusi Poisson + lima tetangga odds terdekat yang memiliki skor aktual pada periodenya; distribusi FT diselaraskan dengan peluang 1X2 akhir. Learning menggunakan ${pred.learningSamples} record dengan waktu validasi sebelum waktu prediksi, termasuk tanggal pertandingan yang sama jika sudah tervalidasi. Calibration temperature: ${pred.temperature.toFixed(3)} dari ${pred.calibrationSamples} sampel. Confidence adalah indikator dukungan model, bukan probabilitas hasil.</div>
  <button class="btn btn-primary" id="savePredictionBtn"><i class="bi bi-database-add"></i> Simpan ke dataset</button>`;
  $("savePredictionBtn").addEventListener("click",savePrediction);
 
@@ -603,7 +579,14 @@ function statusBadge(r){return `<span class="status-pill ${r.status==="validated
 function matchName(r){return `<span class="team-cell">${esc(r.homeTeam)} - ${esc(r.awayTeam)}</span>`;}
 function normalizeTeam(value){return String(value??"").trim().toLocaleLowerCase("id-ID").replace(/\s+/g," ");}
 function matchDay(value){return String(value??"").trim().slice(0,10);}
-function recordTimestamp(r){const value=r.createdAt||r.validatedAt||r.matchDate||"";const time=Date.parse(normalizedTimestamp(value)||"");return Number.isFinite(time)?time:0;}
+function recordTimestamp(r){
+ const candidates=[r?.createdAt,r?.updatedAt,r?.validatedAt,r?.timestamp]
+  .map(value=>Date.parse(normalizedTimestamp(value)||""))
+  .filter(Number.isFinite);
+ if(candidates.length)return Math.max(...candidates);
+ const matchTime=Date.parse(normalizedTimestamp(r?.matchDate)||"");
+ return Number.isFinite(matchTime)?matchTime:0;
+}
 function localTimestampWita(value=new Date()){return new Intl.DateTimeFormat("sv-SE",{timeZone:TZ,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).format(value).replace(" ","T");}
 function normalizedTimestamp(value){
  const text=String(value??"").trim().replace(" ","T");
@@ -621,7 +604,7 @@ function uniqueByFixture(list){const seen=new Set(),out=[];[...list].sort((a,b)=
 function evaluationRecords(){return uniqueByFixture(records.filter(hasCompleteFt));}
 function forecastTimestamp(r){return normalizedTimestamp(snapshotFor(r)?.createdAt||r.createdAt);}
 function eligibleLearningRecords(){return records.filter(r=>r.status==="validated"&&validScorePair(r.actualFtHome,r.actualFtAway)&&oddsFeatures(r).length===3&&oddsFeatures(r).every(v=>Number.isFinite(v)&&v>0&&v<=1));}
-function learningSampleRecords(){return uniqueByFixture(eligibleLearningRecords());}
+
 function predictionTrainingRecords(asOf=null){
  const eligible=eligibleLearningRecords();
  if(asOf==null)return uniqueByFixture(eligible);
@@ -637,11 +620,7 @@ function mountLearningPage(){
  const page=document.createElement("section");page.className="page";page.id="page-learning";page.innerHTML=`<div class="page-intro"><div><h3>Learning Data</h3><p>Hanya record tervalidasi dengan odds valid yang dapat dipakai. Skor prediksi dan aktual HT/FT dipasangkan sebagai koreksi model; skor historis HT/FT aktual menjadi prior skor. Pending tidak pernah masuk learning.</p></div></div><div class="stats-grid"><div class="stat-card"><span>Total record API</span><strong id="learnTotal">0</strong></div><div class="stat-card"><span>Validated</span><strong id="learnValidated">0</strong></div><div class="stat-card"><span>Pending (belum learning)</span><strong id="learnPending">0</strong></div><div class="stat-card"><span>Eligible learning</span><strong id="learnEligible">0</strong></div><div class="stat-card"><span>Excluded tervalidasi</span><strong id="learnExcluded">0</strong></div></div><div class="card mt-3"><div class="card-body"><h5>Record tervalidasi yang dipakai · terbaru dahulu</h5><div class="table-responsive"><table class="table"><thead><tr><th>Tanggal</th><th>Pertandingan</th><th>Odds 1-X-2</th><th>Prediksi HT</th><th>Aktual HT</th><th>Prediksi FT</th><th>Aktual FT</th><th>Status learning</th></tr></thead><tbody id="learningRows"></tbody></table></div></div></div>`;
  const root=$("mainArea")||document.querySelector("main.main-area")||document.querySelector("main")||document.body;root.appendChild(page);
 }
-function renderLearning(){
- const all=records.filter(r=>r.status==="validated"),sample=learningSampleRecords(),ids=new Set(sample.map(r=>fixtureKey(r)||String(r.id)));
- $("learnTotal").textContent=records.length;$("learnValidated").textContent=all.length;$("learnEligible").textContent=sample.length;$("learnExcluded").textContent=all.length-sample.length;
- $("learningRows").innerHTML=sample.length?sample.map(r=>`<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${formatOdds(r)}</td><td>${score(r.actualFtHome,r.actualFtAway)}</td><td>${statusBadge(r)}</td></tr>`).join(""):'<tr><td colspan="5" class="empty-state">Belum ada record validated yang memenuhi skor FT dan odds 1X2.</td></tr>';
-}
+
 function renderAll(){renderStats();renderLatest();renderReports();renderValidation();renderResults();renderDataset();renderOddsReview();renderPerformance();renderQuality();if($("page-learning"))renderLearning();}
 function renderStats(){const valid=records.filter(r=>r.status==="validated"),eligible=evaluationRecords(),oneXtwo=eligible.filter(r=>performanceProbabilities(r,"ensemble")),correct=oneXtwo.filter(r=>performancePredictedOutcome(r)===outcomeIndex(r)).length,learning=learningSampleRecords().length;$("statPredictions").textContent=records.length;$("statValidated").textContent=valid.length;$("statLearning").textContent=learning;$("statAccuracy").textContent=oneXtwo.length?(correct/oneXtwo.length*100).toFixed(1)+"%":"—";if($("modelInsightLearning"))$("modelInsightLearning").textContent=`${learning} record tervalidasi layak learning`;}
 const SETTLEMENT_KEYS=["fullWin","halfWin","push","halfLoss","fullLoss"];
@@ -1216,9 +1195,7 @@ function renderPerformanceVisuals(list){
  renderPerformanceOddsClusters(list);
  renderPerformanceMethodAudit(comparison,list);
 }
-function oddsSampleRecords(){
- return uniqueByFixture(records.filter(r=>r.status==="validated"&&validScorePair(r.actualFtHome,r.actualFtAway)&&oddsFeatures(r).length===3&&oddsFeatures(r).every(v=>Number.isFinite(v)&&v>0&&v<=1)));
-}
+
 function renderOddsTree(side,target){
  const out=$("patternOutput"),training=oddsSampleRecords(),index={home:0,draw:1,away:2}[side],label={home:"Home Win",draw:"Draw",away:"Away Win"}[side];
  if(!training.length){out.innerHTML='<div class="empty-state">Belum ada hasil pertandingan tervalidasi dengan odds lengkap untuk OddsTree.</div>';return;}
@@ -1341,7 +1318,7 @@ $("exportBtn").addEventListener("click",()=>{const cols=["id","createdAt","match
    - No fixed Home/Away/Favorite preference
    ============================================================ */
 
-const QLAY_LEARNING_VERSION = "4.0-online-validation-calibration";
+const QLAY_LEARNING_VERSION = "4.5.1-closest-five-score-learning";
 
 /* ============================================================
    1. DATA VALIDATION
@@ -1372,7 +1349,6 @@ function qlayLearningRecords() {
   return uniqueByFixture(eligible);
 }
 
-
 /*
  * Override original learning source.
  * All eligible validated records are used.
@@ -1384,7 +1360,6 @@ function learningSampleRecords() {
 function oddsSampleRecords() {
   return qlayLearningRecords();
 }
-
 
 /* ============================================================
    2. BETTER ODDS FEATURES
@@ -1407,7 +1382,6 @@ function oddsFeatures(r) {
 
   return inverse.map(v => v / sum);
 }
-
 
 /*
  * Additional market structure features.
@@ -1442,7 +1416,6 @@ function qlayAdvancedFeatures(odds) {
   ];
 }
 
-
 /* ============================================================
    3. ADAPTIVE HISTORICAL WEIGHTING
    ============================================================ */
@@ -1456,16 +1429,32 @@ function qlayHistoricalWeight(distanceValue, bandwidth = 0.20) {
 }
 
 function qlayAllNeighbors(targetOdds, training) {
-  if (!Array.isArray(training) || training.length < 30) return [];
+  if (!Array.isArray(training) || !training.length ||
+      !Array.isArray(targetOdds) || targetOdds.length !== 3) return [];
   return training
     .map(r => ({
       r,
       d: distance(targetOdds, oddsFeatures(r))
     }))
-    .filter(x => Number.isFinite(x.d))
+    .filter(x => Number.isFinite(x.d) &&
+      validScorePair(x.r.actualFtHome, x.r.actualFtAway))
     .sort((a, b) => a.d - b.d);
 }
 
+/*
+ * Score projection uses the five closest records that have an actual score
+ * for the requested period. If fewer than five are available, all valid
+ * close records are used; it never pads the sample with missing scores.
+ */
+function qlayNearestScoreNeighbors(neighbors, period = "ft", limit = 5) {
+  const homeKey = period === "ht" ? "actualHtHome" : "actualFtHome";
+  const awayKey = period === "ht" ? "actualHtAway" : "actualFtAway";
+  return (Array.isArray(neighbors) ? neighbors : [])
+    .filter(({ r, d }) =>
+      Number.isFinite(d) && validScorePair(r?.[homeKey], r?.[awayKey]))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, Math.max(1, Number(limit) || 5));
+}
 
 /*
  * All historical observations contribute.
@@ -1537,7 +1526,6 @@ function qlayFitMarketTemperature(training) {
   return {temperature,rawTemperature:best.temperature,samples:samples.length,loss:best.loss};
 }
 
-
 /* ============================================================
    4. LEARN ACTUAL SCORE DISTRIBUTION
    ============================================================ */
@@ -1597,7 +1585,6 @@ function qlayEmpiricalScores(neighbors, period = "ft") {
   };
 }
 
-
 /*
  * Merge the empirical historical score distribution
  * with a statistical Poisson distribution.
@@ -1605,7 +1592,7 @@ function qlayEmpiricalScores(neighbors, period = "ft") {
  * Empirical influence increases with locally weighted score evidence.
  */
 function qlayScoreDistribution(poissonRows, empirical) {
-  if (!empirical.total || (empirical.sampleCount || 0) < 10) return poissonRows;
+  if (!empirical.total || (empirical.sampleCount || 0) < 5) return poissonRows;
 
   const empiricalEvidence = Math.min(
     empirical.effectiveSampleSize,
@@ -1681,7 +1668,6 @@ function qlayReconcileScoreOutcomes(distribution, targetOutcomes) {
   output.forEach(row=>row.p/=total);
   return output.sort((a,b)=>b.p-a.p);
 }
-
 
 /* ============================================================
    5. LEARN GOAL RATES FROM HISTORICAL DATA
@@ -1779,7 +1765,6 @@ function qlayApplyValidatedScoreCorrections(rates, neighbors, period) {
     correction: { samples: pairs.length, home: homeCorrection, away: awayCorrection }
   };
 }
-
 
 /* ============================================================
    6. IMPROVED WALK-FORWARD BACKTEST
@@ -1944,7 +1929,6 @@ function qlayWalkForwardBacktest(training) {
   };
 }
 
-
 /* ============================================================
    7. FINAL LEARNING ENGINE
    ============================================================ */
@@ -2024,13 +2008,18 @@ function learnPredict(odds, rawOdds = null, asOf = null) {
    * All historical score records contribute to the
    * empirical distribution, not just the first 25.
    */
+  const nearestFtScoreNeighbors = qlayNearestScoreNeighbors(neighbors, "ft", 5);
+  const nearestHtScoreNeighbors = qlayNearestScoreNeighbors(neighbors, "ht", 5);
+  const nearestSameClassFtScoreNeighbors = qlayNearestScoreNeighbors(sameClassNeighbors, "ft", 5);
+  const nearestSameClassHtScoreNeighbors = qlayNearestScoreNeighbors(sameClassNeighbors, "ht", 5);
+
   const ftEmpirical = qlayEmpiricalScores(
-    neighbors,
+    nearestFtScoreNeighbors,
     "ft"
   );
 
   const htEmpirical = qlayEmpiricalScores(
-    neighbors,
+    nearestHtScoreNeighbors,
     "ht"
   );
 
@@ -2043,8 +2032,8 @@ function learnPredict(odds, rawOdds = null, asOf = null) {
     poissonHt,
     htEmpirical
   );
-  const sameClassFtEmpirical=qlayEmpiricalScores(sameClassNeighbors,"ft");
-  const sameClassHtEmpirical=qlayEmpiricalScores(sameClassNeighbors,"ht");
+  const sameClassFtEmpirical=qlayEmpiricalScores(nearestSameClassFtScoreNeighbors,"ft");
+  const sameClassHtEmpirical=qlayEmpiricalScores(nearestSameClassHtScoreNeighbors,"ht");
   const sameClassFtDistribution=qlayScoreDistribution(
     poissonFt,
     sameClassFtEmpirical
@@ -2139,6 +2128,12 @@ function learnPredict(odds, rawOdds = null, asOf = null) {
     neighbors: Math.min(25, neighbors.length),
 
     neighborMatches: neighbors.slice(0, 25),
+    scoreNeighborMatches: {
+      ht: nearestHtScoreNeighbors,
+      ft: nearestFtScoreNeighbors,
+      sameClassHt: nearestSameClassHtScoreNeighbors,
+      sameClassFt: nearestSameClassFtScoreNeighbors
+    },
 
     allNeighborMatches: neighbors,
 
@@ -2172,7 +2167,6 @@ function learnPredict(odds, rawOdds = null, asOf = null) {
   };
 }
 
-
 /* ============================================================
    8. LEARNING PAGE
    ============================================================ */
@@ -2189,7 +2183,6 @@ function renderLearning() {
     ? sample.map(r => `<tr><td>${fmtDate(r.matchDate)}</td><td>${matchName(r)}</td><td>${formatOdds(r)}</td><td>${validScorePair(r.predHtHome,r.predHtAway)?score(r.predHtHome,r.predHtAway):"—"}</td><td>${validScorePair(r.actualHtHome,r.actualHtAway)?score(r.actualHtHome,r.actualHtAway):"Belum tersedia"}</td><td>${score(r.predFtHome,r.predFtAway)}</td><td>${score(r.actualFtHome,r.actualFtAway)}</td><td>${statusBadge(r)}</td></tr>`).join("")
     : '<tr><td colspan="8" class="empty-state">Belum ada record tervalidasi yang memenuhi syarat learning.</td></tr>';
 }
-
 
 /* ============================================================
    9. UPDATE MODEL STATUS
@@ -2258,7 +2251,6 @@ async function loadData() {
   }
   return true;
 }
-
 
 /* ============================================================
    10. PREDICTION SNAPSHOT VERSION
